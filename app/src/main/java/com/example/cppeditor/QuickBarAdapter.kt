@@ -7,13 +7,15 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
 /**
- * Adaptador para la barra horizontal de símbolos C++.
- * Cada elemento inserta su símbolo en la posición actual del cursor.
+ * Adaptador para la barra táctil deslizable inferior.
+ * Cada elemento representa una acción de edición o un símbolo C++.
  */
 class QuickBarAdapter(
-    private val symbols: List<String>,
-    private val onSymbolClick: (String) -> Unit
+    private val actions: List<QuickAction>,
+    private val onActionClick: (QuickAction) -> Unit
 ) : RecyclerView.Adapter<QuickBarAdapter.ViewHolder>() {
+
+    data class QuickAction(val id: String, val label: String)
 
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val textView: TextView = view.findViewById(R.id.quickSymbolText)
@@ -26,10 +28,10 @@ class QuickBarAdapter(
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        val symbol = symbols[position]
-        holder.textView.text = symbol
-        holder.textView.setOnClickListener { onSymbolClick(symbol) }
+        val action = actions[position]
+        holder.textView.text = action.label
+        holder.textView.setOnClickListener { onActionClick(action) }
     }
 
-    override fun getItemCount(): Int = symbols.size
+    override fun getItemCount(): Int = actions.size
 }
