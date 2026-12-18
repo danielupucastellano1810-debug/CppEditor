@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "CppEditor"
-include(":app")
+rootProject.name = 'CppEditor'
+include ':app'
