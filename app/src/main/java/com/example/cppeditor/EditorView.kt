@@ -4,11 +4,12 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Typeface
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.InputType
 import android.text.Spanned
 import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
@@ -26,6 +27,7 @@ import kotlin.math.min
  * - Resaltado de sintaxis C++ con debounce y cálculo fuera del hilo de UI.
  * - Guías de indentación (cada 4 espacios/tab) con resaltado sutil del bloque activo.
  * - Auto-indentación al pulsar Enter y auto-cierre básico de {, (, [, ", '.
+ * - Historial ligero de Undo/Redo por snapshots.
  */
 class EditorView @JvmOverloads constructor(
     context: Context,
@@ -39,7 +41,16 @@ class EditorView @JvmOverloads constructor(
     private var lastKnownTextLength = 0
     private var lastInsertedChar: Char? = null
 
-    // Colores del tema VS Code Dark+
+    // Historial Undo/Redo
+    private data class HistoryState(val text: String, val selection: Int)
+    private val undoStack = ArrayList<HistoryState>()
+    private val redoStack = ArrayList<HistoryState>()
+    private var lastSnapshot: String = ""
+    private var lastSnapshotSelection: Int = 0
+    private var selectionBeforeChange: Int = 0
+    private val maxHistorySize = 100
+
+    // Colores VS Code Dark+
     private val editorBgColor = Color.parseColor("#1E1E1E")
     private val activeLineColor = Color.parseColor("#252526")
     private val gutterBgColor = Color.parseColor("#1E1E1E")
@@ -71,11 +82,15 @@ class EditorView @JvmOverloads constructor(
         strokeWidth = dpToPx(1f)
     }
 
+    private val activeLineFillPaint = Paint().apply {
+        color = activeLineColor
+        style = Paint.Style.FILL
+    }
+
     private val lineNumberRect = Rect()
-    private var lineNumberWidth = dpToPx(40f)
+    private var lineNumberWidth: Int = dpToPx(40f).toInt()
     private var spaceWidth = 10f
 
-    // Debounce + hilo de cálculo de resaltado
     private val highlightHandler = Handler(Looper.getMainLooper())
     private val highlightExecutor = Executors.newSingleThreadExecutor()
     private var highlightGeneration = 0
@@ -91,22 +106,32 @@ class EditorView @JvmOverloads constructor(
         isVerticalScrollBarEnabled = true
         isHorizontalScrollBarEnabled = true
 
-        // Desactivar corrector ortográfico / sugerencias
-        inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
 
         updateMetrics()
         updateGutterWidth()
 
+        lastSnapshot = text?.toString() ?: ""
+        lastSnapshotSelection = selectionStart.coerceAtLeast(0)
+        lastKnownTextLength = text?.length ?: 0
+
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
-                lastKnownTextLength = s?.length ?: 0
+                if (suppressWatcher) return
+                val len = s?.length ?: 0
+                lastKnownTextLength = len
+                selectionBeforeChange = selectionStart.coerceIn(0, len)
             }
 
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 if (suppressWatcher) return
-                lastInsertedChar = if (count == 1 && start < (s?.length ?: 0)) s?.get(start) else null
+                lastInsertedChar = if (count == 1 && s != null && start in 0 until s.length) {
+                    s[start]
+                } else {
+                    null
+                }
             }
 
             override fun afterTextChanged(s: Editable?) {
@@ -119,6 +144,14 @@ class EditorView @JvmOverloads constructor(
                     handleAutoIndentAndPairs(s)
                 }
 
+                val currentText = s.toString()
+                if (currentText != lastSnapshot) {
+                    pushUndoState(HistoryState(lastSnapshot, selectionBeforeChange.coerceIn(0, lastSnapshot.length)))
+                    redoStack.clear()
+                    lastSnapshot = currentText
+                    lastSnapshotSelection = selectionStart.coerceIn(0, currentText.length)
+                }
+
                 lastKnownTextLength = s.length
                 onDocumentModified?.invoke()
                 scheduleSyntaxHighlight()
@@ -126,7 +159,6 @@ class EditorView @JvmOverloads constructor(
             }
         })
 
-        // Evita que el teclado virtual sea sustituido por autocompletado agresivo
         isSaveEnabled = false
     }
 
@@ -137,13 +169,16 @@ class EditorView @JvmOverloads constructor(
 
         // 1) Auto-indentación al pulsar Enter
         if (inserted == '\n') {
-            val prevLineStart = s.lastIndexOf('\n', cursor - 2) + 1
-            var indent = ""
+            val searchStart = cursor - 2
+            val prevLineStart = if (searchStart >= 0) s.lastIndexOf('\n', searchStart) + 1 else 0
+
+            val indentBuilder = StringBuilder()
             var k = prevLineStart
             while (k < cursor - 1 && (s[k] == ' ' || s[k] == '\t')) {
-                indent += s[k]
+                indentBuilder.append(s[k])
                 k++
             }
+            val indent = indentBuilder.toString()
             val prevChar = if (cursor >= 2) s[cursor - 2] else null
             val nextChar = if (cursor < s.length) s[cursor] else null
 
@@ -152,7 +187,6 @@ class EditorView @JvmOverloads constructor(
                 if (prevChar == '{') {
                     val innerIndent = indent + "    "
                     if (nextChar == '}') {
-                        // Formato en bloque al pulsar Enter entre llaves
                         s.insert(cursor, "$innerIndent\n$indent")
                         setSelection(cursor + innerIndent.length)
                     } else {
@@ -206,7 +240,7 @@ class EditorView @JvmOverloads constructor(
                 suppressWatcher = true
                 try {
                     s.delete(cursor - 1, cursor)
-                    setSelection(cursor)
+                    setSelection(cursor - 1)
                 } finally {
                     suppressWatcher = false
                 }
@@ -217,26 +251,21 @@ class EditorView @JvmOverloads constructor(
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         // Borrado inteligente de pares vacíos { }, ( ), [ ], "", ''
         if (keyCode == KeyEvent.KEYCODE_DEL && event?.action == KeyEvent.ACTION_DOWN) {
-            val text = text
-            if (text != null) {
+            val editable = text
+            if (editable != null) {
                 val start = selectionStart
                 val end = selectionEnd
-                if (start == end && start > 0 && start < text.length) {
-                    val prev = text[start - 1]
-                    val next = text[start]
+                if (start == end && start > 0 && start < editable.length) {
+                    val prev = editable[start - 1]
+                    val next = editable[start]
                     val isPair = (prev == '{' && next == '}') ||
                             (prev == '(' && next == ')') ||
                             (prev == '[' && next == ']') ||
                             (prev == '"' && next == '"') ||
                             (prev == '\'' && next == '\'')
                     if (isPair) {
-                        suppressWatcher = true
-                        try {
-                            text.delete(start - 1, start + 1)
-                            setSelection(start - 1)
-                        } finally {
-                            suppressWatcher = false
-                        }
+                        editable.delete(start - 1, start + 1)
+                        setSelection(start - 1)
                         return true
                     }
                 }
@@ -252,11 +281,75 @@ class EditorView @JvmOverloads constructor(
     }
 
     fun syncFromNative() {
-        setText(NativeBridge.getText())
+        suppressWatcher = true
+        try {
+            setText(NativeBridge.getText())
+            lastSnapshot = text?.toString() ?: ""
+            lastSnapshotSelection = selectionStart.coerceIn(0, lastSnapshot.length)
+            lastKnownTextLength = lastSnapshot.length
+        } finally {
+            suppressWatcher = false
+        }
+        resetUndoHistory()
     }
 
-    fun markSavedClean() {
-        // Solo notifica visualmente; MainActivity controla el indicador
+    fun resetUndoHistory() {
+        undoStack.clear()
+        redoStack.clear()
+        lastSnapshot = text?.toString() ?: ""
+        lastSnapshotSelection = selectionStart.coerceIn(0, lastSnapshot.length)
+        selectionBeforeChange = lastSnapshotSelection
+        lastKnownTextLength = lastSnapshot.length
+    }
+
+    fun canUndo(): Boolean = undoStack.isNotEmpty()
+
+    fun canRedo(): Boolean = redoStack.isNotEmpty()
+
+    fun undo() {
+        if (undoStack.isEmpty()) return
+        val currentText = text?.toString() ?: ""
+        val currentSelection = selectionStart.coerceIn(0, currentText.length)
+        val previous = undoStack.removeAt(undoStack.size - 1)
+        redoStack.add(HistoryState(currentText, currentSelection))
+        if (redoStack.size > maxHistorySize) redoStack.removeAt(0)
+        restoreHistoryState(previous)
+    }
+
+    fun redo() {
+        if (redoStack.isEmpty()) return
+        val currentText = text?.toString() ?: ""
+        val currentSelection = selectionStart.coerceIn(0, currentText.length)
+        val next = redoStack.removeAt(redoStack.size - 1)
+        undoStack.add(HistoryState(currentText, currentSelection))
+        if (undoStack.size > maxHistorySize) undoStack.removeAt(0)
+        restoreHistoryState(next)
+    }
+
+    private fun pushUndoState(state: HistoryState) {
+        undoStack.add(state)
+        if (undoStack.size > maxHistorySize) {
+            undoStack.removeAt(0)
+        }
+    }
+
+    private fun restoreHistoryState(state: HistoryState) {
+        suppressWatcher = true
+        try {
+            setText(state.text)
+            val len = text?.length ?: 0
+            val pos = state.selection.coerceIn(0, len)
+            setSelection(pos)
+            lastSnapshot = state.text
+            lastSnapshotSelection = pos
+            lastKnownTextLength = state.text.length
+            selectionBeforeChange = pos
+        } finally {
+            suppressWatcher = false
+        }
+        onDocumentModified?.invoke()
+        scheduleSyntaxHighlight()
+        post { updateGutterWidth() }
     }
 
     fun insertIndentTab() {
@@ -266,16 +359,8 @@ class EditorView @JvmOverloads constructor(
         val column = start - lineStart
         val spacesToNextTab = 4 - (column % 4)
         val spaces = " ".repeat(spacesToNextTab)
-        suppressWatcher = true
-        try {
-            editable.insert(start, spaces)
-            setSelection(start + spaces.length)
-        } finally {
-            suppressWatcher = false
-        }
-        onDocumentModified?.invoke()
-        scheduleSyntaxHighlight()
-        post { updateGutterWidth() }
+        editable.insert(start, spaces)
+        setSelection(start + spaces.length)
     }
 
     fun outdentCurrentLine() {
@@ -285,32 +370,22 @@ class EditorView @JvmOverloads constructor(
         var removeCount = 0
         while (removeCount < 4 && lineStart + removeCount < editable.length) {
             val ch = editable[lineStart + removeCount]
-            if (ch == ' ') {
+            if (ch == ' ' || ch == '\t') {
                 removeCount++
-            } else if (ch == '\t') {
-                removeCount++
-                break
             } else {
                 break
             }
         }
         if (removeCount > 0) {
-            suppressWatcher = true
-            try {
-                editable.delete(lineStart, lineStart + removeCount)
-                setSelection(max(lineStart, start - removeCount))
-            } finally {
-                suppressWatcher = false
-            }
-            onDocumentModified?.invoke()
-            scheduleSyntaxHighlight()
-            post { updateGutterWidth() }
+            editable.delete(lineStart, lineStart + removeCount)
+            setSelection(max(lineStart, start - removeCount))
         }
     }
 
     fun moveCursorBy(delta: Int) {
         val editable = text ?: return
-        val pos = (selectionStart + delta).coerceIn(0, editable.length)
+        val current = selectionStart.coerceAtLeast(0)
+        val pos = (current + delta).coerceIn(0, editable.length)
         setSelection(pos)
     }
 
@@ -341,7 +416,6 @@ class EditorView @JvmOverloads constructor(
 
     private fun applySpansToEditable(editable: Editable, spans: List<CppSyntaxHighlighter.SyntaxSpan>) {
         suppressWatcher = true
-        editable.beginBatchEdit()
         try {
             val existing = editable.getSpans(0, editable.length, CppColorSpan::class.java)
             for (span in existing) {
@@ -361,7 +435,6 @@ class EditorView @JvmOverloads constructor(
                 }
             }
         } finally {
-            editable.endBatchEdit()
             suppressWatcher = false
         }
     }
@@ -384,7 +457,7 @@ class EditorView @JvmOverloads constructor(
         val digits = lines.toString().length
         val sample = "9".repeat(digits)
         lineNumberPaint.getTextBounds(sample, 0, sample.length, lineNumberRect)
-        val newWidth = lineNumberRect.width() + dpToPx(24f)
+        val newWidth = lineNumberRect.width() + dpToPx(24f).toInt()
         if (newWidth != lineNumberWidth || paddingLeft != newWidth) {
             lineNumberWidth = newWidth
             setPadding(lineNumberWidth, paddingTop, paddingRight, paddingBottom)
@@ -425,8 +498,8 @@ class EditorView @JvmOverloads constructor(
 
         val scrollYPos = scrollY
         val scrollXPos = scrollX
-        val padTop = extendedPaddingTop
-        val padLeft = extendedPaddingLeft
+        val padTop = compoundPaddingTop
+        val padLeft = compoundPaddingLeft
 
         val contentText = text ?: ""
         val cursorOffset = selectionStart.coerceIn(0, contentText.length)
@@ -437,10 +510,16 @@ class EditorView @JvmOverloads constructor(
         val firstVisible = layout.getLineForVertical(max(0, topLayoutY))
         val lastVisible = layout.getLineForVertical(min(layout.height, bottomLayoutY))
 
-        // 1) Resaltado sutil de la línea activa + guías de indentación (detrás del texto)
+        // 1) Resaltado sutil de la línea activa + guías de indentación
         val activeLineTop = padTop + layout.getLineTop(cursorLine) - scrollYPos
         val activeLineBottom = padTop + layout.getLineBottom(cursorLine) - scrollYPos
-        canvas.drawRect(0f, activeLineTop.toFloat(), width.toFloat(), activeLineBottom.toFloat(), activeLineFillPaint)
+        canvas.drawRect(
+            0f,
+            activeLineTop.toFloat(),
+            width.toFloat(),
+            activeLineBottom.toFloat(),
+            activeLineFillPaint
+        )
 
         val cursorIndent = getLineIndentLevel(layout, contentText, cursorLine)
         val activeBlockLevel = cursorIndent - 1
@@ -453,7 +532,9 @@ class EditorView @JvmOverloads constructor(
                 blockStart--
             }
             val totalLines = layout.lineCount
-            while (blockEnd + 1 < totalLines && getLineIndentLevel(layout, contentText, blockEnd + 1) >= targetIndent) {
+            while (blockEnd + 1 < totalLines &&
+                getLineIndentLevel(layout, contentText, blockEnd + 1) >= targetIndent
+            ) {
                 blockEnd++
             }
         }
@@ -464,7 +545,7 @@ class EditorView @JvmOverloads constructor(
 
             val lineTop = (padTop + layout.getLineTop(line) - scrollYPos).toFloat()
             val lineBottom = (padTop + layout.getLineBottom(line) - scrollYPos).toFloat()
-            val baseX = padLeft - scrollXPos
+            val baseX = (padLeft - scrollXPos).toFloat()
 
             for (level in 0 until indent) {
                 val x = baseX + (level * 4 * spaceWidth) + dpToPx(0.5f)
@@ -477,12 +558,18 @@ class EditorView @JvmOverloads constructor(
         // 2) Texto principal
         super.onDraw(canvas)
 
-        // 3) Gutter izquierdo fijo (números de línea + borde)
+        // 3) Gutter izquierdo fijo
         val gutterRight = lineNumberWidth.toFloat()
         canvas.save()
         canvas.clipRect(0f, 0f, gutterRight, height.toFloat())
         canvas.drawColor(gutterBgColor)
-        canvas.drawLine(gutterRight - dpToPx(0.5f), 0f, gutterRight - dpToPx(0.5f), height.toFloat(), gutterBorderPaint)
+        canvas.drawLine(
+            gutterRight - dpToPx(0.5f),
+            0f,
+            gutterRight - dpToPx(0.5f),
+            height.toFloat(),
+            gutterBorderPaint
+        )
 
         for (line in firstVisible..lastVisible) {
             if (line < 0 || line >= layout.lineCount) continue
@@ -492,11 +579,6 @@ class EditorView @JvmOverloads constructor(
             canvas.drawText(numberStr, gutterRight - dpToPx(8f), baseline, numberPaint)
         }
         canvas.restore()
-    }
-
-    private val activeLineFillPaint = Paint().apply {
-        color = activeLineColor
-        style = Paint.Style.FILL
     }
 
     private fun dpToPx(dp: Float): Float = dp * resources.displayMetrics.density
