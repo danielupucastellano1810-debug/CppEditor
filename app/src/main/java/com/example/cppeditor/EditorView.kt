@@ -41,7 +41,6 @@ class EditorView @JvmOverloads constructor(
     private var lastInsertedChar: Char? = null
     private var currentTextSizeSp = 14f
     private var isTyping = false
-    private var editorInitialized = false
 
     private val historyManager = EditorHistoryManager()
 
@@ -59,34 +58,28 @@ class EditorView @JvmOverloads constructor(
         typeface = Typeface.MONOSPACE
         textAlign = Paint.Align.RIGHT
     }
-
     private val activeLineNumberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#E6E6E6")
         textSize = spToPx(12f)
         typeface = Typeface.MONOSPACE
         textAlign = Paint.Align.RIGHT
     }
-
     private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeWidth = dpToPx(1f)
         style = Paint.Style.STROKE
     }
-
     private val gutterBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = gutterBorderColor
         strokeWidth = dpToPx(1f)
     }
-
     private val activeLineFillPaint = Paint().apply {
         color = activeLineColor
         style = Paint.Style.FILL
     }
-
     private val activeLineAccentPaint = Paint().apply {
         color = activeLineAccentColor
         style = Paint.Style.FILL
     }
-
     private val diagnosticBgPaint = Paint().apply {
         style = Paint.Style.FILL
     }
@@ -149,9 +142,7 @@ class EditorView @JvmOverloads constructor(
                 if (suppressWatcher) return
                 lastInsertedChar = if (count == 1 && s != null && start in 0 until s.length) {
                     s[start]
-                } else {
-                    null
-                }
+                } else null
             }
 
             override fun afterTextChanged(s: Editable?) {
@@ -161,13 +152,10 @@ class EditorView @JvmOverloads constructor(
                 val isDeletion = currentLen < lastKnownTextLength
                 val singleInsert = currentLen == lastKnownTextLength + 1 && lastInsertedChar != null
 
-                if (singleInsert) {
-                    handleAutoIndentAndPairs(s)
-                }
+                if (singleInsert) handleAutoIndentAndPairs(s)
 
                 val currentText = s.toString()
                 val forceBreak = isDeletion || lastInsertedChar == '\n'
-
                 if (forceBreak) historyManager.breakBlock()
                 historyManager.onAfterChange(
                     currentText,
@@ -226,7 +214,6 @@ class EditorView @JvmOverloads constructor(
 
         autocomplete = EditorAutocomplete(this)
         isSaveEnabled = false
-        editorInitialized = true
     }
 
     private fun handleAutoIndentAndPairs(s: Editable) {
@@ -237,7 +224,6 @@ class EditorView @JvmOverloads constructor(
         if (inserted == '\n') {
             val searchStart = cursor - 2
             val prevLineStart = if (searchStart >= 0) s.lastIndexOf('\n', searchStart) + 1 else 0
-
             val indentBuilder = StringBuilder()
             var k = prevLineStart
             while (k < cursor - 1 && (s[k] == ' ' || s[k] == '\t')) {
@@ -290,7 +276,6 @@ class EditorView @JvmOverloads constructor(
             '\'' -> '\''
             else -> null
         }
-
         if (closing != null) {
             val nextChar = if (cursor < s.length) s[cursor] else null
             val shouldAutoClose = when (inserted) {
@@ -341,7 +326,7 @@ class EditorView @JvmOverloads constructor(
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
-        if (editorInitialized && !suppressWatcher && !isTyping) {
+        if (!suppressWatcher && !isTyping) {
             historyManager.breakBlock()
             autocomplete?.dismiss()
         }
@@ -375,8 +360,6 @@ class EditorView @JvmOverloads constructor(
     fun ensureCursorVisibleNow() {
         ensureCursorVisible()
     }
-
-    // ---------------- API pública compatible ----------------
 
     fun syncToNative() {
         text?.toString()?.let { NativeBridge.setText(it) }
@@ -538,33 +521,41 @@ class EditorView @JvmOverloads constructor(
     }
 
     fun insertSnippet(snippetId: String) {
-        val current = text?.toString() ?: ""
-        val cursor = selectionStart.coerceIn(0, current.length)
-        val lineStart = if (cursor == 0) 0 else current.lastIndexOf('\n', cursor - 1) + 1
-        val indent = current.substring(lineStart, cursor).takeWhile { it == ' ' || it == '\t' }
+        val cursor = selectionStart.coerceIn(0, text?.length ?: 0)
+        insertSnippetInRange(snippetId, cursor, cursor)
+    }
+
+    /**
+     * Inserta un snippet reemplazando el rango [start, end].
+     * Usado por el autocompletado (que reemplaza el prefijo tecleado).
+     */
+    fun insertSnippetInRange(snippetId: String, start: Int, end: Int) {
+        val current = text?.toString() ?: return
+        val s = start.coerceIn(0, current.length)
+        val e = end.coerceIn(s, current.length)
+        val lineStart = if (s == 0) 0 else current.lastIndexOf('\n', s - 1) + 1
+        val indent = current.substring(lineStart, s).takeWhile { it == ' ' || it == '\t' }
 
         val (snippet, cursorOffset) = when (snippetId.lowercase()) {
             "main" -> {
                 val block = "int main() {\n$indent    \n$indent    return 0;\n$indent}"
                 block to ("int main() {\n$indent    ".length)
             }
-            "cout" -> {
-                val block = "std::cout << \"\" << std::endl;"
-                block to "std::cout << \"".length
-            }
-            "include" -> {
-                val block = "#include <>"
-                block to "#include <".length
-            }
+            "cout" -> "std::cout << \"\" << std::endl;" to "std::cout << \"".length
             "for" -> {
                 val block = "for (int i = 0; i < n; ++i) {\n$indent    \n$indent}"
                 block to "for (int i = 0; i < n; ++i) {\n$indent    ".length
             }
+            "if" -> {
+                val block = "if () {\n$indent    \n$indent}"
+                block to "if (".length
+            }
+            "include" -> "#include <>" to "#include <".length
             else -> return
         }
-
-        val updated = current.substring(0, cursor) + snippet + current.substring(cursor)
-        applyAtomicEdit(updated, cursor + cursorOffset)
+        val updated = current.substring(0, s) + snippet + current.substring(e)
+        applyAtomicEdit(updated, s + cursorOffset)
+        autocomplete?.dismiss()
     }
 
     fun duplicateCurrentLine() {
@@ -595,7 +586,6 @@ class EditorView @JvmOverloads constructor(
             }
             acc = end + 1
         }
-
         val targetIdx = lineIdx + direction
         if (targetIdx !in lines.indices) return
 
@@ -606,9 +596,7 @@ class EditorView @JvmOverloads constructor(
 
         val updated = lines.joinToString("\n")
         var newCursor = 0
-        for (i in 0 until targetIdx) {
-            newCursor += lines[i].length + 1
-        }
+        for (i in 0 until targetIdx) newCursor += lines[i].length + 1
         newCursor += offsetInLine.coerceIn(0, lines[targetIdx].length)
         applyAtomicEdit(updated, newCursor)
     }
@@ -642,9 +630,7 @@ class EditorView @JvmOverloads constructor(
         val content = text?.toString() ?: return -1
         val start = fromIndex.coerceIn(0, content.length)
         var idx = content.indexOf(query, start)
-        if (idx == -1 && start > 0) {
-            idx = content.indexOf(query, 0)
-        }
+        if (idx == -1 && start > 0) idx = content.indexOf(query, 0)
         if (idx != -1) {
             requestFocus()
             setSelection(idx, idx + query.length)
@@ -657,9 +643,7 @@ class EditorView @JvmOverloads constructor(
         val content = text?.toString() ?: return -1
         val start = (fromIndex - 1).coerceIn(0, content.length)
         var idx = content.lastIndexOf(query, start)
-        if (idx == -1 && fromIndex < content.length) {
-            idx = content.lastIndexOf(query)
-        }
+        if (idx == -1 && fromIndex < content.length) idx = content.lastIndexOf(query)
         if (idx != -1) {
             requestFocus()
             setSelection(idx, idx + query.length)
@@ -701,9 +685,7 @@ class EditorView @JvmOverloads constructor(
         val current = text?.toString() ?: return false
         val start = selectionStart.coerceIn(0, current.length)
         val end = selectionEnd.coerceIn(start, current.length)
-        if (current.substring(start, end) != query) {
-            return findNext(query, end) != -1
-        }
+        if (current.substring(start, end) != query) return findNext(query, end) != -1
         val updated = current.substring(0, start) + replacement + current.substring(end)
         val newCursor = start + replacement.length
         applyAtomicEdit(updated, newCursor)
@@ -728,9 +710,7 @@ class EditorView @JvmOverloads constructor(
             count++
             idx = found + query.length
         }
-        if (count > 0) {
-            applyAtomicEdit(sb.toString(), selectionStart.coerceIn(0, sb.length))
-        }
+        if (count > 0) applyAtomicEdit(sb.toString(), selectionStart.coerceIn(0, sb.length))
         return count
     }
 
@@ -749,9 +729,8 @@ class EditorView @JvmOverloads constructor(
         val allCommented = nonEmpty.isNotEmpty() && nonEmpty.all { it.trimStart().startsWith("//") }
 
         val newLines = lines.map { line ->
-            if (line.isBlank()) {
-                line
-            } else if (allCommented) {
+            if (line.isBlank()) line
+            else if (allCommented) {
                 val idx = line.indexOf("//")
                 if (idx >= 0) line.removeRange(idx, idx + 2) else line
             } else {
@@ -767,8 +746,6 @@ class EditorView @JvmOverloads constructor(
         val newEnd = (end + delta).coerceIn(0, updated.length)
         applyAtomicEditWithSelection(updated, newStart, newEnd)
     }
-
-    // ---------------- Delegación al analizador C++ ----------------
 
     fun getIdentifierAtCursor(): String? {
         val content = text?.toString() ?: return null
@@ -821,11 +798,8 @@ class EditorView @JvmOverloads constructor(
         val content = text?.toString() ?: return
         val s = selectionStart.coerceIn(0, content.length)
         val e = selectionEnd.coerceIn(0, content.length)
-        val toCopy = if (e > s) {
-            content.substring(s, e)
-        } else {
-            getSelectedOrIdentifierAtCursor() ?: return
-        }
+        val toCopy = if (e > s) content.substring(s, e)
+        else getSelectedOrIdentifierAtCursor() ?: return
         clipboard.setPrimaryClip(ClipData.newPlainText("CppEditor", toCopy))
     }
 
@@ -857,8 +831,6 @@ class EditorView @JvmOverloads constructor(
 
     fun getFontSizeSp(): Float = currentTextSizeSp
 
-    // ---------------- Diagnósticos visuales ----------------
-
     fun markDiagnostics(map: Map<Int, Int>) {
         diagnosticLineColors.clear()
         diagnosticLineColors.putAll(map)
@@ -870,16 +842,12 @@ class EditorView @JvmOverloads constructor(
         invalidate()
     }
 
-    // ---------------- Autocompletado ----------------
-
     private fun scheduleAutocomplete() {
         autocompleteRunnable?.let { autocompleteHandler.removeCallbacks(it) }
         val runnable = Runnable { autocomplete?.refresh() }
         autocompleteRunnable = runnable
         autocompleteHandler.postDelayed(runnable, 100L)
     }
-
-    // ---------------- Resaltado de sintaxis asíncrono ----------------
 
     private fun scheduleSyntaxHighlight() {
         highlightRunnable?.let { highlightHandler.removeCallbacks(it) }
@@ -946,10 +914,7 @@ class EditorView @JvmOverloads constructor(
                 val end = s.end.coerceIn(start, len)
                 if (start < end) {
                     editable.setSpan(
-                        CppColorSpan(s.color),
-                        start,
-                        end,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        CppColorSpan(s.color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                 }
             }
@@ -974,10 +939,7 @@ class EditorView @JvmOverloads constructor(
                 val end = (s.end + baseOffset).coerceIn(start, len)
                 if (start < end) {
                     editable.setSpan(
-                        CppColorSpan(s.color),
-                        start,
-                        end,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        CppColorSpan(s.color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                 }
             }
@@ -987,8 +949,6 @@ class EditorView @JvmOverloads constructor(
     }
 
     private class CppColorSpan(color: Int) : ForegroundColorSpan(color)
-
-    // ---------------- Medidas, gutter y guías ----------------
 
     private fun updateMetrics() {
         val textSizePx = paint.textSize
@@ -1103,14 +1063,8 @@ class EditorView @JvmOverloads constructor(
 
         if (activeBlockLevel >= 0) {
             val targetIndent = activeBlockLevel + 1
-            while (blockStart > 0 && getLineIndentLevel(layout, contentText, blockStart - 1) >= targetIndent) {
-                blockStart--
-            }
-            while (blockEnd + 1 < lineCount &&
-                getLineIndentLevel(layout, contentText, blockEnd + 1) >= targetIndent
-            ) {
-                blockEnd++
-            }
+            while (blockStart > 0 && getLineIndentLevel(layout, contentText, blockStart - 1) >= targetIndent) blockStart--
+            while (blockEnd + 1 < lineCount && getLineIndentLevel(layout, contentText, blockEnd + 1) >= targetIndent) blockEnd++
         }
 
         for (line in firstVisible..lastVisible) {
@@ -1136,26 +1090,12 @@ class EditorView @JvmOverloads constructor(
         canvas.clipRect(0f, 0f, gutterRight, height.toFloat())
         canvas.drawColor(gutterBgColor)
 
-        canvas.drawRect(
-            0f,
-            activeLineTop.toFloat(),
-            gutterRight,
-            activeLineBottom.toFloat(),
-            activeLineFillPaint
-        )
-        canvas.drawRect(
-            0f,
-            activeLineTop.toFloat(),
-            dpToPx(3f),
-            activeLineBottom.toFloat(),
-            activeLineAccentPaint
-        )
+        canvas.drawRect(0f, activeLineTop.toFloat(), gutterRight, activeLineBottom.toFloat(), activeLineFillPaint)
+        canvas.drawRect(0f, activeLineTop.toFloat(), dpToPx(3f), activeLineBottom.toFloat(), activeLineAccentPaint)
 
         canvas.drawLine(
-            gutterRight - dpToPx(0.5f),
-            0f,
-            gutterRight - dpToPx(0.5f),
-            height.toFloat(),
+            gutterRight - dpToPx(0.5f), 0f,
+            gutterRight - dpToPx(0.5f), height.toFloat(),
             gutterBorderPaint
         )
 
@@ -1196,9 +1136,7 @@ class EditorView @JvmOverloads constructor(
     private fun dpToPx(dp: Float): Float = dp * resources.displayMetrics.density
 
     private fun spToPx(sp: Float): Float = TypedValue.applyDimension(
-        TypedValue.COMPLEX_UNIT_SP,
-        sp,
-        resources.displayMetrics
+        TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics
     )
 }
 
