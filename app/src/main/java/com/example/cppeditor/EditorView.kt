@@ -41,6 +41,10 @@ class EditorView @JvmOverloads constructor(
     private var lastInsertedChar: Char? = null
     private var currentTextSizeSp = 14f
     private var isTyping = false
+    private var editorInitialized = false
+    @Volatile private var isDisposed = false
+    private val postedCallbacksLock = Any()
+    private val postedCallbacks = HashSet<Runnable>()
 
     private val historyManager = EditorHistoryManager()
 
@@ -131,7 +135,7 @@ class EditorView @JvmOverloads constructor(
 
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
-                if (suppressWatcher) return
+                if (suppressWatcher || !editorInitialized || isDisposed) return
                 isTyping = true
                 val len = s?.length ?: 0
                 lastKnownTextLength = len
@@ -139,14 +143,14 @@ class EditorView @JvmOverloads constructor(
             }
 
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                if (suppressWatcher) return
+                if (suppressWatcher || !editorInitialized || isDisposed) return
                 lastInsertedChar = if (count == 1 && s != null && start in 0 until s.length) {
                     s[start]
                 } else null
             }
 
             override fun afterTextChanged(s: Editable?) {
-                if (suppressWatcher || s == null) return
+                if (suppressWatcher || !editorInitialized || isDisposed || s == null) return
 
                 val currentLen = s.length
                 val isDeletion = currentLen < lastKnownTextLength
@@ -168,10 +172,10 @@ class EditorView @JvmOverloads constructor(
                 onDocumentModified?.invoke()
                 scheduleSyntaxHighlight()
                 scheduleAutocomplete()
-                post {
+                postWhileActive {
                     updateGutterWidth()
                     ensureCursorVisible()
-                    postDelayed({ isTyping = false }, 60L)
+                    postWhileActive(60L) { isTyping = false }
                 }
             }
         })
@@ -214,6 +218,7 @@ class EditorView @JvmOverloads constructor(
 
         autocomplete = EditorAutocomplete(this)
         isSaveEnabled = false
+        editorInitialized = true
     }
 
     private fun handleAutoIndentAndPairs(s: Editable) {
@@ -326,15 +331,17 @@ class EditorView @JvmOverloads constructor(
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
+        if (!editorInitialized || isDisposed) return
         if (!suppressWatcher && !isTyping) {
             historyManager.breakBlock()
             autocomplete?.dismiss()
         }
-        post { ensureCursorVisible() }
+        postWhileActive { ensureCursorVisible() }
     }
 
     override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
         super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
+        if (!editorInitialized || isDisposed) return
         autocomplete?.dismiss()
         postInvalidateOnAnimation()
         if ((text?.length ?: 0) > LARGE_FILE_THRESHOLD && !scrollHighlightPending) {
@@ -348,16 +355,19 @@ class EditorView @JvmOverloads constructor(
 
     override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(focused, direction, previouslyFocusedRect)
+        if (!editorInitialized || isDisposed) return
         if (!focused) autocomplete?.dismiss()
     }
 
     private fun ensureCursorVisible() {
+        if (!editorInitialized || isDisposed) return
         val pos = selectionEnd.coerceIn(0, text?.length ?: 0)
         bringPointIntoView(pos)
         postInvalidateOnAnimation()
     }
 
     fun ensureCursorVisibleNow() {
+        if (!editorInitialized || isDisposed) return
         ensureCursorVisible()
     }
 
@@ -375,7 +385,7 @@ class EditorView @JvmOverloads constructor(
         } finally {
             suppressWatcher = false
         }
-        post {
+        postWhileActive {
             updateGutterWidth()
             ensureCursorVisible()
         }
@@ -391,7 +401,7 @@ class EditorView @JvmOverloads constructor(
             suppressWatcher = false
         }
         scheduleSyntaxHighlight()
-        post {
+        postWhileActive {
             updateGutterWidth()
             ensureCursorVisible()
         }
@@ -434,7 +444,7 @@ class EditorView @JvmOverloads constructor(
         }
         onDocumentModified?.invoke()
         scheduleSyntaxHighlight()
-        post {
+        postWhileActive {
             updateGutterWidth()
             ensureCursorVisible()
         }
@@ -457,7 +467,7 @@ class EditorView @JvmOverloads constructor(
         }
         onDocumentModified?.invoke()
         scheduleSyntaxHighlight()
-        post {
+        postWhileActive {
             updateGutterWidth()
             ensureCursorVisible()
         }
@@ -481,7 +491,7 @@ class EditorView @JvmOverloads constructor(
         }
         onDocumentModified?.invoke()
         scheduleSyntaxHighlight()
-        post {
+        postWhileActive {
             updateGutterWidth()
             ensureCursorVisible()
         }
@@ -615,7 +625,7 @@ class EditorView @JvmOverloads constructor(
             suppressWatcher = false
         }
         requestFocus()
-        post {
+        postWhileActive {
             bringPointIntoView(pos)
             invalidate()
         }
@@ -670,7 +680,7 @@ class EditorView @JvmOverloads constructor(
             suppressWatcher = false
         }
         requestFocus()
-        post {
+        postWhileActive {
             bringPointIntoView(e)
             invalidate()
         }
@@ -822,7 +832,7 @@ class EditorView @JvmOverloads constructor(
         setSelection((start + pasteText.length).coerceIn(0, editable.length))
         onDocumentModified?.invoke()
         scheduleSyntaxHighlight()
-        post {
+        postWhileActive {
             updateGutterWidth()
             ensureCursorVisible()
         }
@@ -851,17 +861,49 @@ class EditorView @JvmOverloads constructor(
     }
 
     private fun scheduleAutocomplete() {
+        if (isDisposed) return
         autocompleteRunnable?.let { autocompleteHandler.removeCallbacks(it) }
-        val runnable = Runnable { autocomplete?.refresh() }
+        val runnable = Runnable {
+            if (!isDisposed) autocomplete?.refresh()
+        }
         autocompleteRunnable = runnable
         autocompleteHandler.postDelayed(runnable, 100L)
     }
 
     private fun scheduleSyntaxHighlight() {
+        if (isDisposed) return
         highlightRunnable?.let { highlightHandler.removeCallbacks(it) }
         val runnable = Runnable { applySyntaxHighlightingAsync() }
         highlightRunnable = runnable
         highlightHandler.postDelayed(runnable, 120L)
+    }
+
+    private fun postWhileActive(delayMillis: Long = 0L, action: () -> Unit) {
+        if (isDisposed) return
+        lateinit var callback: Runnable
+        callback = Runnable {
+            synchronized(postedCallbacksLock) {
+                postedCallbacks.remove(callback)
+            }
+            if (!isDisposed) action()
+        }
+        synchronized(postedCallbacksLock) {
+            if (isDisposed) return
+            postedCallbacks.add(callback)
+            val accepted = if (delayMillis > 0L) {
+                postDelayed(callback, delayMillis)
+            } else {
+                post(callback)
+            }
+            if (!accepted) postedCallbacks.remove(callback)
+        }
+    }
+
+    private fun cancelPostedCallbacks() {
+        val callbacks = synchronized(postedCallbacksLock) {
+            postedCallbacks.toList().also { postedCallbacks.clear() }
+        }
+        callbacks.forEach { removeCallbacks(it) }
     }
 
     private fun ensureHighlightExecutor() {
@@ -871,6 +913,7 @@ class EditorView @JvmOverloads constructor(
     }
 
     private fun applySyntaxHighlightingAsync() {
+        if (isDisposed) return
         val editable = text ?: return
         val snapshot = editable.toString()
         val generation = ++highlightGeneration
@@ -888,20 +931,20 @@ class EditorView @JvmOverloads constructor(
 
             highlightExecutor.execute {
                 val spans = CppSyntaxHighlighter.computeSpans(visibleText)
-                post {
-                    if (generation != highlightGeneration) return@post
-                    val current = text ?: return@post
-                    if (current.length != snapshot.length) return@post
+                postWhileActive {
+                    if (generation != highlightGeneration) return@postWhileActive
+                    val current = text ?: return@postWhileActive
+                    if (current.length != snapshot.length) return@postWhileActive
                     applySpansToRange(current, spans, startOffset, endOffset)
                 }
             }
         } else {
             highlightExecutor.execute {
                 val spans = CppSyntaxHighlighter.computeSpans(snapshot)
-                post {
-                    if (generation != highlightGeneration) return@post
-                    val current = text ?: return@post
-                    if (current.length != snapshot.length) return@post
+                postWhileActive {
+                    if (generation != highlightGeneration) return@postWhileActive
+                    val current = text ?: return@postWhileActive
+                    if (current.length != snapshot.length) return@postWhileActive
                     applySpansToEditable(current, spans)
                 }
             }
@@ -984,10 +1027,10 @@ class EditorView @JvmOverloads constructor(
         super.onSizeChanged(w, h, oldw, oldh)
         updateMetrics()
         updateGutterWidth()
-        post {
+        postWhileActive {
             invalidate()
             ensureCursorVisible()
-            postDelayed({ ensureCursorVisible() }, 100L)
+            postWhileActive(100L) { ensureCursorVisible() }
         }
     }
 
@@ -995,7 +1038,7 @@ class EditorView @JvmOverloads constructor(
         super.onLayout(changed, left, top, right, bottom)
         if (changed) {
             updateGutterWidth()
-            post {
+            postWhileActive {
                 invalidate()
                 ensureCursorVisible()
             }
@@ -1119,20 +1162,27 @@ class EditorView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        highlightGeneration++
+        cancelPostedCallbacks()
         autocompleteHandler.removeCallbacksAndMessages(null)
         autocompleteRunnable = null
         autocomplete?.dismiss()
         highlightHandler.removeCallbacksAndMessages(null)
         highlightRunnable = null
+        scrollHighlightPending = false
         if (!highlightExecutor.isShutdown) highlightExecutor.shutdownNow()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        ensureHighlightExecutor()
+        if (!isDisposed) ensureHighlightExecutor()
     }
 
     fun cleanup() {
+        if (isDisposed) return
+        isDisposed = true
+        highlightGeneration++
+        cancelPostedCallbacks()
         autocompleteHandler.removeCallbacksAndMessages(null)
         autocompleteRunnable = null
         autocomplete?.dismiss()
