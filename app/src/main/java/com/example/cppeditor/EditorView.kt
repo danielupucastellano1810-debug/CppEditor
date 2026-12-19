@@ -41,10 +41,6 @@ class EditorView @JvmOverloads constructor(
     private var lastInsertedChar: Char? = null
     private var currentTextSizeSp = 14f
     private var isTyping = false
-    private var editorInitialized = false
-    @Volatile private var isCleanedUp = false
-    private val postedCallbacksLock = Any()
-    private val postedCallbacks = HashSet<Runnable>()
 
     private val historyManager = EditorHistoryManager()
 
@@ -172,10 +168,10 @@ class EditorView @JvmOverloads constructor(
                 onDocumentModified?.invoke()
                 scheduleSyntaxHighlight()
                 scheduleAutocomplete()
-                postWhileActive {
+                post {
                     updateGutterWidth()
                     ensureCursorVisible()
-                    postWhileActive(60L) { isTyping = false }
+                    postDelayed({ isTyping = false }, 60L)
                 }
             }
         })
@@ -218,7 +214,6 @@ class EditorView @JvmOverloads constructor(
 
         autocomplete = EditorAutocomplete(this)
         isSaveEnabled = false
-        editorInitialized = true
     }
 
     private fun handleAutoIndentAndPairs(s: Editable) {
@@ -331,12 +326,11 @@ class EditorView @JvmOverloads constructor(
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
-        if (!editorInitialized || isCleanedUp) return
         if (!suppressWatcher && !isTyping) {
             historyManager.breakBlock()
             autocomplete?.dismiss()
         }
-        postWhileActive { ensureCursorVisible() }
+        post { ensureCursorVisible() }
     }
 
     override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
@@ -381,7 +375,7 @@ class EditorView @JvmOverloads constructor(
         } finally {
             suppressWatcher = false
         }
-        postWhileActive {
+        post {
             updateGutterWidth()
             ensureCursorVisible()
         }
@@ -397,7 +391,7 @@ class EditorView @JvmOverloads constructor(
             suppressWatcher = false
         }
         scheduleSyntaxHighlight()
-        postWhileActive {
+        post {
             updateGutterWidth()
             ensureCursorVisible()
         }
@@ -440,7 +434,7 @@ class EditorView @JvmOverloads constructor(
         }
         onDocumentModified?.invoke()
         scheduleSyntaxHighlight()
-        postWhileActive {
+        post {
             updateGutterWidth()
             ensureCursorVisible()
         }
@@ -463,7 +457,7 @@ class EditorView @JvmOverloads constructor(
         }
         onDocumentModified?.invoke()
         scheduleSyntaxHighlight()
-        postWhileActive {
+        post {
             updateGutterWidth()
             ensureCursorVisible()
         }
@@ -487,7 +481,7 @@ class EditorView @JvmOverloads constructor(
         }
         onDocumentModified?.invoke()
         scheduleSyntaxHighlight()
-        postWhileActive {
+        post {
             updateGutterWidth()
             ensureCursorVisible()
         }
@@ -531,10 +525,6 @@ class EditorView @JvmOverloads constructor(
         insertSnippetInRange(snippetId, cursor, cursor)
     }
 
-    /**
-     * Inserta un snippet reemplazando el rango [start, end].
-     * Usado por el autocompletado (que reemplaza el prefijo tecleado).
-     */
     fun insertSnippetInRange(snippetId: String, start: Int, end: Int) {
         val current = text?.toString() ?: return
         val s = start.coerceIn(0, current.length)
@@ -625,7 +615,7 @@ class EditorView @JvmOverloads constructor(
             suppressWatcher = false
         }
         requestFocus()
-        postWhileActive {
+        post {
             bringPointIntoView(pos)
             invalidate()
         }
@@ -680,7 +670,7 @@ class EditorView @JvmOverloads constructor(
             suppressWatcher = false
         }
         requestFocus()
-        postWhileActive {
+        post {
             bringPointIntoView(e)
             invalidate()
         }
@@ -796,6 +786,18 @@ class EditorView @JvmOverloads constructor(
         autocomplete?.dismiss()
     }
 
+    fun insertHeaderAutocomplete(header: String, start: Int, end: Int) {
+        val current = text?.toString() ?: return
+        val s = start.coerceIn(0, current.length)
+        val e = end.coerceIn(s, current.length)
+        val hasClosing = e < current.length && current[e] == '>'
+        val afterIndex = if (hasClosing) e + 1 else e
+        val updated = current.substring(0, s) + header + ">" + current.substring(afterIndex)
+        val newCursor = (s + header.length + 1).coerceIn(0, updated.length)
+        applyAtomicEdit(updated, newCursor)
+        autocomplete?.dismiss()
+    }
+
     fun dismissAutocomplete() {
         autocomplete?.dismiss()
     }
@@ -820,7 +822,7 @@ class EditorView @JvmOverloads constructor(
         setSelection((start + pasteText.length).coerceIn(0, editable.length))
         onDocumentModified?.invoke()
         scheduleSyntaxHighlight()
-        postWhileActive {
+        post {
             updateGutterWidth()
             ensureCursorVisible()
         }
@@ -849,59 +851,26 @@ class EditorView @JvmOverloads constructor(
     }
 
     private fun scheduleAutocomplete() {
-        if (isCleanedUp) return
         autocompleteRunnable?.let { autocompleteHandler.removeCallbacks(it) }
-        val runnable = Runnable {
-            if (!isCleanedUp) autocomplete?.refresh()
-        }
+        val runnable = Runnable { autocomplete?.refresh() }
         autocompleteRunnable = runnable
         autocompleteHandler.postDelayed(runnable, 100L)
     }
 
     private fun scheduleSyntaxHighlight() {
-        if (isCleanedUp) return
         highlightRunnable?.let { highlightHandler.removeCallbacks(it) }
         val runnable = Runnable { applySyntaxHighlightingAsync() }
         highlightRunnable = runnable
         highlightHandler.postDelayed(runnable, 120L)
     }
 
-    private fun postWhileActive(delayMillis: Long = 0L, action: () -> Unit) {
-        if (isCleanedUp) return
-        lateinit var callback: Runnable
-        callback = Runnable {
-            synchronized(postedCallbacksLock) {
-                postedCallbacks.remove(callback)
-            }
-            if (!isCleanedUp) action()
-        }
-        synchronized(postedCallbacksLock) {
-            if (isCleanedUp) return
-            postedCallbacks.add(callback)
-            val accepted = if (delayMillis > 0L) {
-                postDelayed(callback, delayMillis)
-            } else {
-                post(callback)
-            }
-            if (!accepted) postedCallbacks.remove(callback)
-        }
-    }
-
-    private fun cancelPostedCallbacks() {
-        val callbacks = synchronized(postedCallbacksLock) {
-            postedCallbacks.toList().also { postedCallbacks.clear() }
-        }
-        callbacks.forEach { removeCallbacks(it) }
-    }
-
     private fun ensureHighlightExecutor() {
-        if (!isCleanedUp && highlightExecutor.isShutdown) {
+        if (highlightExecutor.isShutdown) {
             highlightExecutor = Executors.newSingleThreadExecutor()
         }
     }
 
     private fun applySyntaxHighlightingAsync() {
-        if (isCleanedUp) return
         val editable = text ?: return
         val snapshot = editable.toString()
         val generation = ++highlightGeneration
@@ -919,20 +888,20 @@ class EditorView @JvmOverloads constructor(
 
             highlightExecutor.execute {
                 val spans = CppSyntaxHighlighter.computeSpans(visibleText)
-                postWhileActive {
-                    if (generation != highlightGeneration) return@postWhileActive
-                    val current = text ?: return@postWhileActive
-                    if (current.length != snapshot.length) return@postWhileActive
+                post {
+                    if (generation != highlightGeneration) return@post
+                    val current = text ?: return@post
+                    if (current.length != snapshot.length) return@post
                     applySpansToRange(current, spans, startOffset, endOffset)
                 }
             }
         } else {
             highlightExecutor.execute {
                 val spans = CppSyntaxHighlighter.computeSpans(snapshot)
-                postWhileActive {
-                    if (generation != highlightGeneration) return@postWhileActive
-                    val current = text ?: return@postWhileActive
-                    if (current.length != snapshot.length) return@postWhileActive
+                post {
+                    if (generation != highlightGeneration) return@post
+                    val current = text ?: return@post
+                    if (current.length != snapshot.length) return@post
                     applySpansToEditable(current, spans)
                 }
             }
@@ -1015,10 +984,10 @@ class EditorView @JvmOverloads constructor(
         super.onSizeChanged(w, h, oldw, oldh)
         updateMetrics()
         updateGutterWidth()
-        postWhileActive {
+        post {
             invalidate()
             ensureCursorVisible()
-            postWhileActive(100L) { ensureCursorVisible() }
+            postDelayed({ ensureCursorVisible() }, 100L)
         }
     }
 
@@ -1026,7 +995,7 @@ class EditorView @JvmOverloads constructor(
         super.onLayout(changed, left, top, right, bottom)
         if (changed) {
             updateGutterWidth()
-            postWhileActive {
+            post {
                 invalidate()
                 ensureCursorVisible()
             }
@@ -1150,8 +1119,6 @@ class EditorView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        highlightGeneration++
-        cancelPostedCallbacks()
         autocompleteHandler.removeCallbacksAndMessages(null)
         autocompleteRunnable = null
         autocomplete?.dismiss()
@@ -1166,10 +1133,6 @@ class EditorView @JvmOverloads constructor(
     }
 
     fun cleanup() {
-        if (isCleanedUp) return
-        isCleanedUp = true
-        highlightGeneration++
-        cancelPostedCallbacks()
         autocompleteHandler.removeCallbacksAndMessages(null)
         autocompleteRunnable = null
         autocomplete?.dismiss()
