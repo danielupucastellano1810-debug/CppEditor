@@ -1,219 +1,377 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.drawerlayout.widget.DrawerLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/drawerLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
     android:background="#1E1E1E">
 
-    <!-- Barra superior estilo VS Code: pestaña activa + acciones compactas -->
+    <!-- Contenido principal -->
     <LinearLayout
-        android:id="@+id/topBar"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:background="#252526"
-        android:paddingStart="4dp"
-        android:paddingEnd="4dp">
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:background="#1E1E1E">
 
-        <!-- Pestaña del archivo activo -->
+        <!-- Barra superior compacta -->
         <LinearLayout
-            android:id="@+id/activeTabContainer"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
+            android:id="@+id/topBar"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:background="#1E1E1E"
-            android:paddingStart="10dp"
-            android:paddingEnd="8dp">
+            android:background="#252526"
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp">
 
-            <TextView
-                android:id="@+id/tvActiveFile"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:singleLine="true"
-                android:ellipsize="middle"
-                android:fontFamily="monospace"
-                android:text="main.cpp"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp" />
+            <Button
+                android:id="@+id/btnLeftDrawer"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="36dp"
+                android:layout_height="match_parent"
+                android:minWidth="0dp"
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
+                android:focusable="false"
+                android:text="☰"
+                android:textColor="#CCCCCC"
+                android:textSize="18sp" />
 
-            <TextView
-                android:id="@+id/tvModifiedIndicator"
+            <LinearLayout
+                android:id="@+id/activeTabContainer"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:background="#1E1E1E"
+                android:paddingStart="8dp"
+                android:paddingEnd="6dp">
+
+                <TextView
+                    android:id="@+id/tvActiveFile"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:singleLine="true"
+                    android:ellipsize="middle"
+                    android:fontFamily="monospace"
+                    android:text="main.cpp"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvModifiedIndicator"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="●"
+                    android:textColor="#E5C07B"
+                    android:textSize="12sp"
+                    android:visibility="invisible" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btnSave"
+                style="?android:attr/borderlessButtonStyle"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:text="●"
-                android:textColor="#DCDCAA"
-                android:textSize="12sp"
-                android:visibility="invisible" />
+                android:layout_height="match_parent"
+                android:minWidth="0dp"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:focusable="false"
+                android:text="Guardar"
+                android:textColor="#CCCCCC"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnCompile"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:minWidth="0dp"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:focusable="false"
+                android:text="Compilar"
+                android:textColor="#4FC1FF"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnRightDrawer"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="36dp"
+                android:layout_height="match_parent"
+                android:minWidth="0dp"
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
+                android:focusable="false"
+                android:text="⋮"
+                android:textColor="#CCCCCC"
+                android:textSize="18sp" />
         </LinearLayout>
-
-        <!-- Acciones compactas -->
-        <Button
-            android:id="@+id/btnOpen"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:minWidth="0dp"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:focusable="false"
-            android:text="Abrir"
-            android:textColor="#CCCCCC"
-            android:textSize="11sp" />
-
-        <Button
-            android:id="@+id/btnSave"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:minWidth="0dp"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:focusable="false"
-            android:text="Guardar"
-            android:textColor="#CCCCCC"
-            android:textSize="11sp" />
-
-        <Button
-            android:id="@+id/btnCompile"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:minWidth="0dp"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:focusable="false"
-            android:text="Compilar"
-            android:textColor="#4FC1FF"
-            android:textSize="11sp" />
-
-        <Button
-            android:id="@+id/btnToggleConsole"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:minWidth="0dp"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
-            android:focusable="false"
-            android:text="Consola"
-            android:textColor="#9CDCFE"
-            android:textSize="11sp" />
-    </LinearLayout>
-
-    <!-- Separador sutil -->
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="#333333" />
-
-    <!-- Área de edición -->
-    <com.example.cppeditor.EditorView
-        android:id="@+id/editorView"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="top|start"
-        android:inputType="textMultiLine|textNoSuggestions"
-        android:scrollbars="vertical|horizontal"
-        android:fontFamily="monospace" />
-
-    <!-- Panel inferior plegable de consola / resultados -->
-    <LinearLayout
-        android:id="@+id/consolePanel"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:background="#1E1E1E"
-        android:visibility="gone">
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:background="#333333" />
 
-        <LinearLayout
+        <com.example.cppeditor.EditorView
+            android:id="@+id/editorView"
             android:layout_width="match_parent"
-            android:layout_height="28dp"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="top|start"
+            android:inputType="textMultiLine|textNoSuggestions"
+            android:scrollbars="vertical|horizontal"
+            android:fontFamily="monospace" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#333333" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/quickBar"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
             android:background="#252526"
-            android:paddingStart="10dp"
-            android:paddingEnd="4dp">
+            android:padding="2dp"
+            android:focusable="false"
+            android:focusableInTouchMode="false" />
+    </LinearLayout>
 
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:fontFamily="monospace"
-                android:text="CONSOLA / SALIDA"
-                android:textColor="#858585"
-                android:textSize="10sp"
-                android:textStyle="bold" />
+    <!-- Cajón izquierdo: explorador / pestañas -->
+    <LinearLayout
+        android:id="@+id/leftDrawer"
+        android:layout_width="300dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:orientation="vertical"
+        android:background="#252526"
+        android:padding="12dp"
+        android:clickable="true"
+        android:focusable="true">
 
-            <Button
-                android:id="@+id/btnClearConsole"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="match_parent"
-                android:minWidth="0dp"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
-                android:focusable="false"
-                android:text="Limpiar"
-                android:textColor="#CCCCCC"
-                android:textSize="10sp" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="EXPLORADOR"
+            android:textColor="#858585"
+            android:textSize="11sp"
+            android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/btnCloseConsole"
-                style="?android:attr/borderlessButtonStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="match_parent"
-                android:minWidth="0dp"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
-                android:focusable="false"
-                android:text="✕"
-                android:textColor="#CCCCCC"
-                android:textSize="11sp" />
-        </LinearLayout>
+        <Button
+            android:id="@+id/btnOpen"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:layout_marginTop="8dp"
+            android:text="Abrir carpeta"
+            android:textSize="12sp"
+            android:textColor="#FFFFFF"
+            android:background="#3E3E42" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Selecciona una carpeta para explorar archivos .cpp/.h/.txt/CMakeLists.txt"
+            android:textColor="#9A9A9A"
+            android:textSize="10sp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="12dp"
+            android:background="#333333" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:fontFamily="monospace"
+            android:text="PESTAÑAS / RECIENTES"
+            android:textColor="#858585"
+            android:textSize="11sp"
+            android:textStyle="bold" />
 
         <ScrollView
-            android:id="@+id/consoleScroll"
             android:layout_width="match_parent"
-            android:layout_height="120dp"
-            android:background="#181818"
-            android:padding="8dp"
-            android:scrollbars="vertical">
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginTop="6dp">
 
-            <TextView
-                android:id="@+id/tvConsoleOutput"
+            <LinearLayout
+                android:id="@+id/tabContainer"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:textColor="#CCCCCC"
-                android:textIsSelectable="true"
-                android:textSize="11sp" />
+                android:orientation="vertical" />
         </ScrollView>
     </LinearLayout>
 
-    <!-- Separador antes de la barra táctil -->
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="#333333" />
-
-    <!-- Barra horizontal inferior de accesos rápidos -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/quickBar"
-        android:layout_width="match_parent"
-        android:layout_height="44dp"
+    <!-- Cajón derecho: consola / Termux / ajustes -->
+    <LinearLayout
+        android:id="@+id/rightDrawer"
+        android:layout_width="300dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="end"
+        android:orientation="vertical"
         android:background="#252526"
-        android:padding="2dp"
-        android:focusable="false"
-        android:focusableInTouchMode="false" />
+        android:padding="12dp"
+        android:clickable="true"
+        android:focusable="true">
 
-</LinearLayout>
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="CONSOLA / TERMUX"
+            android:textColor="#858585"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvTermuxStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="#CCCCCC"
+            android:textSize="11sp"
+            android:text="Comprobando Termux..." />
+
+        <Button
+            android:id="@+id/btnInstallTermux"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="6dp"
+            android:text="Instalar Termux"
+            android:textSize="11sp"
+            android:textColor="#FFFFFF"
+            android:background="#3E3E42" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="10dp"
+            android:background="#333333" />
+
+        <LinearLayout
+            android:id="@+id/consolePanel"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="28dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:background="#2D2D30"
+                android:paddingStart="8dp"
+                android:paddingEnd="4dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:fontFamily="monospace"
+                    android:text="SALIDA"
+                    android:textColor="#858585"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnClearConsole"
+                    style="?android:attr/borderlessButtonStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:minWidth="0dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:focusable="false"
+                    android:text="Limpiar"
+                    android:textColor="#CCCCCC"
+                    android:textSize="10sp" />
+            </LinearLayout>
+
+            <ScrollView
+                android:id="@+id/consoleScroll"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:background="#181818"
+                android:padding="8dp"
+                android:scrollbars="vertical">
+
+                <TextView
+                    android:id="@+id/tvConsoleOutput"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:textColor="#CCCCCC"
+                    android:textIsSelectable="true"
+                    android:textSize="11sp" />
+            </ScrollView>
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="10dp"
+            android:background="#333333" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:fontFamily="monospace"
+            android:text="AJUSTES DEL EDITOR"
+            android:textColor="#858585"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <Button
+                android:id="@+id/btnFontMinus"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:minWidth="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="A-"
+                android:textSize="12sp"
+                android:textColor="#FFFFFF"
+                android:background="#3E3E42" />
+
+            <TextView
+                android:id="@+id/tvFontSize"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="10dp"
+                android:text="14sp"
+                android:textColor="#CCCCCC"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnFontPlus"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:minWidth="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="A+"
+                android:textSize="12sp"
+                android:textColor="#FFFFFF"
+                android:background="#3E3E42" />
+        </LinearLayout>
+    </LinearLayout>
+
+</androidx.drawerlayout.widget.DrawerLayout>
