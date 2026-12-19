@@ -30,7 +30,7 @@ class MainActivity : AppCompatActivity() {
     private data class SessionTab(
         val key: String,
         val name: String,
-        val file: DocumentFile?,
+        var file: DocumentFile?,
         var content: String,
         var modified: Boolean = false
     )
