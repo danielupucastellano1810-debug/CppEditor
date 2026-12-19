@@ -5,7 +5,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -607,13 +606,13 @@ class MainActivity : AppCompatActivity() {
 
         val inputFind = EditText(this).apply {
             hint = "Buscar"
-            singleLine = true
+            setSingleLine(true)
             setTextColor(Color.parseColor("#E6E6E6"))
             setHintTextColor(Color.parseColor("#888888"))
         }
         val inputReplace = EditText(this).apply {
             hint = "Reemplazar"
-            singleLine = true
+            setSingleLine(true)
             setTextColor(Color.parseColor("#E6E6E6"))
             setHintTextColor(Color.parseColor("#888888"))
         }
