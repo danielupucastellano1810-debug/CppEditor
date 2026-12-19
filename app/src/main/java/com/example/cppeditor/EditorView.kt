@@ -22,6 +22,7 @@ import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
 import androidx.appcompat.widget.AppCompatEditText
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
@@ -39,6 +40,7 @@ class EditorView @JvmOverloads constructor(
     private var lastKnownTextLength = 0
     private var lastInsertedChar: Char? = null
     private var currentTextSizeSp = 14f
+    private var isTyping = false
 
     private val historyManager = EditorHistoryManager()
 
@@ -97,10 +99,14 @@ class EditorView @JvmOverloads constructor(
     private var spaceWidth = 10f
 
     private val highlightHandler = Handler(Looper.getMainLooper())
-    private val highlightExecutor = Executors.newSingleThreadExecutor()
+    private var highlightExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private var highlightGeneration = 0
     private var highlightRunnable: Runnable? = null
     private var scrollHighlightPending = false
+
+    private val autocompleteHandler = Handler(Looper.getMainLooper())
+    private var autocompleteRunnable: Runnable? = null
+    private var autocomplete: EditorAutocomplete? = null
 
     private val diagnosticLineColors = HashMap<Int, Int>()
 
@@ -132,6 +138,7 @@ class EditorView @JvmOverloads constructor(
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
                 if (suppressWatcher) return
+                isTyping = true
                 val len = s?.length ?: 0
                 lastKnownTextLength = len
                 historyManager.onBeforeChange(selectionStart.coerceIn(0, len))
@@ -150,6 +157,7 @@ class EditorView @JvmOverloads constructor(
                 if (suppressWatcher || s == null) return
 
                 val currentLen = s.length
+                val isDeletion = currentLen < lastKnownTextLength
                 val singleInsert = currentLen == lastKnownTextLength + 1 && lastInsertedChar != null
 
                 if (singleInsert) {
@@ -157,14 +165,24 @@ class EditorView @JvmOverloads constructor(
                 }
 
                 val currentText = s.toString()
-                historyManager.onAfterChange(currentText, selectionStart.coerceIn(0, currentText.length))
+                val forceBreak = isDeletion || lastInsertedChar == '\n'
+
+                if (forceBreak) historyManager.breakBlock()
+                historyManager.onAfterChange(
+                    currentText,
+                    selectionStart.coerceIn(0, currentText.length),
+                    forceBreak
+                )
+                if (forceBreak) historyManager.breakBlock()
 
                 lastKnownTextLength = s.length
                 onDocumentModified?.invoke()
                 scheduleSyntaxHighlight()
+                scheduleAutocomplete()
                 post {
                     updateGutterWidth()
                     ensureCursorVisible()
+                    postDelayed({ isTyping = false }, 60L)
                 }
             }
         })
@@ -205,6 +223,7 @@ class EditorView @JvmOverloads constructor(
             override fun onDestroyActionMode(mode: ActionMode?) {}
         })
 
+        autocomplete = EditorAutocomplete(this)
         isSaveEnabled = false
     }
 
@@ -320,11 +339,16 @@ class EditorView @JvmOverloads constructor(
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
+        if (!suppressWatcher && !isTyping) {
+            historyManager.breakBlock()
+            autocomplete?.dismiss()
+        }
         post { ensureCursorVisible() }
     }
 
     override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
         super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
+        autocomplete?.dismiss()
         postInvalidateOnAnimation()
         if ((text?.length ?: 0) > LARGE_FILE_THRESHOLD && !scrollHighlightPending) {
             scrollHighlightPending = true
@@ -335,10 +359,19 @@ class EditorView @JvmOverloads constructor(
         }
     }
 
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        super.onFocusChanged(focused, direction, previouslyFocusedRect)
+        if (!focused) autocomplete?.dismiss()
+    }
+
     private fun ensureCursorVisible() {
         val pos = selectionEnd.coerceIn(0, text?.length ?: 0)
         bringPointIntoView(pos)
         postInvalidateOnAnimation()
+    }
+
+    fun ensureCursorVisibleNow() {
+        ensureCursorVisible()
     }
 
     // ---------------- API pública compatible ----------------
@@ -433,6 +466,30 @@ class EditorView @JvmOverloads constructor(
             setText(newText)
             val pos = newSelection.coerceIn(0, newText.length)
             setSelection(pos)
+            lastKnownTextLength = newText.length
+        } finally {
+            suppressWatcher = false
+        }
+        onDocumentModified?.invoke()
+        scheduleSyntaxHighlight()
+        post {
+            updateGutterWidth()
+            ensureCursorVisible()
+        }
+    }
+
+    private fun applyAtomicEditWithSelection(newText: String, selStart: Int, selEnd: Int) {
+        val currentText = text?.toString() ?: ""
+        if (currentText == newText) return
+        val currentSel = selectionStart.coerceIn(0, currentText.length)
+        historyManager.recordAtomicEdit(currentText, currentSel, newText, selStart)
+
+        suppressWatcher = true
+        try {
+            setText(newText)
+            val s = selStart.coerceIn(0, newText.length)
+            val e = selEnd.coerceIn(s, newText.length)
+            setSelection(s, e)
             lastKnownTextLength = newText.length
         } finally {
             suppressWatcher = false
@@ -593,6 +650,50 @@ class EditorView @JvmOverloads constructor(
         return idx
     }
 
+    fun findPrevious(query: String, fromIndex: Int = selectionStart): Int {
+        if (query.isEmpty()) return -1
+        val content = text?.toString() ?: return -1
+        val start = (fromIndex - 1).coerceIn(0, content.length)
+        var idx = content.lastIndexOf(query, start)
+        if (idx == -1 && fromIndex < content.length) {
+            idx = content.lastIndexOf(query)
+        }
+        if (idx != -1) {
+            requestFocus()
+            setSelection(idx, idx + query.length)
+        }
+        return idx
+    }
+
+    fun findAllMatches(query: String): List<Int> {
+        if (query.isEmpty()) return emptyList()
+        val content = text?.toString() ?: return emptyList()
+        val result = ArrayList<Int>()
+        var idx = content.indexOf(query, 0)
+        while (idx != -1) {
+            result.add(idx)
+            idx = content.indexOf(query, idx + query.length)
+        }
+        return result
+    }
+
+    fun selectRange(start: Int, end: Int) {
+        val len = text?.length ?: return
+        val s = start.coerceIn(0, len)
+        val e = end.coerceIn(s, len)
+        suppressWatcher = true
+        try {
+            setSelection(s, e)
+        } finally {
+            suppressWatcher = false
+        }
+        requestFocus()
+        post {
+            bringPointIntoView(e)
+            invalidate()
+        }
+    }
+
     fun replaceCurrentMatch(query: String, replacement: String): Boolean {
         if (query.isEmpty()) return false
         val current = text?.toString() ?: return false
@@ -631,6 +732,40 @@ class EditorView @JvmOverloads constructor(
         return count
     }
 
+    fun toggleCommentSelection() {
+        val current = text?.toString() ?: return
+        val selStart = selectionStart.coerceIn(0, current.length)
+        val selEnd = selectionEnd.coerceIn(0, current.length)
+        val start = min(selStart, selEnd)
+        val end = max(selStart, selEnd)
+
+        val lineStart = if (start == 0) 0 else current.lastIndexOf('\n', start - 1) + 1
+        val lineEnd = current.indexOf('\n', end).let { if (it == -1) current.length else it }
+        val block = current.substring(lineStart, lineEnd)
+        val lines = block.split('\n')
+        val nonEmpty = lines.filter { it.isNotBlank() }
+        val allCommented = nonEmpty.isNotEmpty() && nonEmpty.all { it.trimStart().startsWith("//") }
+
+        val newLines = lines.map { line ->
+            if (line.isBlank()) {
+                line
+            } else if (allCommented) {
+                val idx = line.indexOf("//")
+                if (idx >= 0) line.removeRange(idx, idx + 2) else line
+            } else {
+                val indentLen = line.takeWhile { it == ' ' || it == '\t' }.length
+                line.substring(0, indentLen) + "// " + line.substring(indentLen)
+            }
+        }
+
+        val newBlock = newLines.joinToString("\n")
+        val updated = current.substring(0, lineStart) + newBlock + current.substring(lineEnd)
+        val delta = newBlock.length - block.length
+        val newStart = (start + delta).coerceIn(0, updated.length)
+        val newEnd = (end + delta).coerceIn(0, updated.length)
+        applyAtomicEditWithSelection(updated, newStart, newEnd)
+    }
+
     // ---------------- Delegación al analizador C++ ----------------
 
     fun getIdentifierAtCursor(): String? {
@@ -664,6 +799,20 @@ class EditorView @JvmOverloads constructor(
             applyAtomicEdit(result.text, pos)
         }
         return result.replacements
+    }
+
+    fun insertAutocomplete(suggestion: String, start: Int, end: Int) {
+        val current = text?.toString() ?: return
+        val s = start.coerceIn(0, current.length)
+        val e = end.coerceIn(s, current.length)
+        val updated = current.substring(0, s) + suggestion + current.substring(e)
+        val newCursor = (s + suggestion.length).coerceIn(0, updated.length)
+        applyAtomicEdit(updated, newCursor)
+        autocomplete?.dismiss()
+    }
+
+    fun dismissAutocomplete() {
+        autocomplete?.dismiss()
     }
 
     private fun copySelectionOrIdentifier() {
@@ -719,6 +868,15 @@ class EditorView @JvmOverloads constructor(
         invalidate()
     }
 
+    // ---------------- Autocompletado ----------------
+
+    private fun scheduleAutocomplete() {
+        autocompleteRunnable?.let { autocompleteHandler.removeCallbacks(it) }
+        val runnable = Runnable { autocomplete?.refresh() }
+        autocompleteRunnable = runnable
+        autocompleteHandler.postDelayed(runnable, 100L)
+    }
+
     // ---------------- Resaltado de sintaxis asíncrono ----------------
 
     private fun scheduleSyntaxHighlight() {
@@ -728,10 +886,17 @@ class EditorView @JvmOverloads constructor(
         highlightHandler.postDelayed(runnable, 120L)
     }
 
+    private fun ensureHighlightExecutor() {
+        if (highlightExecutor.isShutdown) {
+            highlightExecutor = Executors.newSingleThreadExecutor()
+        }
+    }
+
     private fun applySyntaxHighlightingAsync() {
         val editable = text ?: return
         val snapshot = editable.toString()
         val generation = ++highlightGeneration
+        ensureHighlightExecutor()
 
         if (snapshot.length > LARGE_FILE_THRESHOLD) {
             val layout = this.layout ?: return
@@ -852,6 +1017,7 @@ class EditorView @JvmOverloads constructor(
         post {
             invalidate()
             ensureCursorVisible()
+            postDelayed({ ensureCursorVisible() }, 100L)
         }
     }
 
@@ -999,6 +1165,30 @@ class EditorView @JvmOverloads constructor(
             canvas.drawText(numberStr, gutterRight - gutterRightGapPx, baseline, numberPaint)
         }
         canvas.restore()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        autocompleteHandler.removeCallbacksAndMessages(null)
+        autocompleteRunnable = null
+        autocomplete?.dismiss()
+        highlightHandler.removeCallbacksAndMessages(null)
+        highlightRunnable = null
+        if (!highlightExecutor.isShutdown) highlightExecutor.shutdownNow()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        ensureHighlightExecutor()
+    }
+
+    fun cleanup() {
+        autocompleteHandler.removeCallbacksAndMessages(null)
+        autocompleteRunnable = null
+        autocomplete?.dismiss()
+        highlightHandler.removeCallbacksAndMessages(null)
+        highlightRunnable = null
+        if (!highlightExecutor.isShutdown) highlightExecutor.shutdownNow()
     }
 
     private fun dpToPx(dp: Float): Float = dp * resources.displayMetrics.density
