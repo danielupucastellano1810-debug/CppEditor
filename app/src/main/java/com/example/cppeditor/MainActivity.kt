@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -22,6 +23,7 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -70,7 +72,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var explorerContainer: LinearLayout
 
     private lateinit var tvActiveFile: TextView
-    private lateinit var tvModifiedIndicator: TextView
+    private lateinit var ivModifiedIndicator: ImageView
 
     private lateinit var tvConsoleOutput: TextView
     private lateinit var consoleScroll: ScrollView
@@ -80,7 +82,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvFontSize: TextView
 
     private var lastConsoleAction: (() -> Unit)? = null
-    private var entranceAnimationRunnable: Runnable? = null
 
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
@@ -118,13 +119,11 @@ class MainActivity : AppCompatActivity() {
         val btnOpen = findViewById<Button>(R.id.btnOpen)
         val btnSave = findViewById<Button>(R.id.btnSave)
         val btnCompile = findViewById<Button>(R.id.btnCompile)
-        val btnLeftDrawer = findViewById<Button>(R.id.btnLeftDrawer)
-        val btnRightDrawer = findViewById<Button>(R.id.btnRightDrawer)
+        val btnLeftDrawer = findViewById<View>(R.id.btnLeftDrawer)
+        val btnRightDrawer = findViewById<View>(R.id.btnRightDrawer)
 
         tvActiveFile = findViewById(R.id.tvActiveFile)
-        tvModifiedIndicator = findViewById(R.id.tvModifiedIndicator)
-        tvModifiedIndicator.text = "●"
-        tvModifiedIndicator.setTextColor(Color.parseColor("#4FC1FF"))
+        ivModifiedIndicator = findViewById(R.id.tvModifiedIndicator)
 
         tvConsoleOutput = findViewById(R.id.tvConsoleOutput)
         consoleScroll = findViewById(R.id.consoleScroll)
@@ -132,7 +131,7 @@ class MainActivity : AppCompatActivity() {
         tvConsoleOutput.highlightColor = Color.TRANSPARENT
         val btnClearConsole = findViewById<Button>(R.id.btnClearConsole)
         val btnCopyConsole = findViewById<Button>(R.id.btnCopyConsole)
-        val btnRetryLast = findViewById<Button>(R.id.btnRetryLast)
+        val btnRetryLast = findViewById<View>(R.id.btnRetryLast)
 
         tvTermuxStatus = findViewById(R.id.tvTermuxStatus)
         btnInstallTermux = findViewById(R.id.btnInstallTermux)
@@ -153,6 +152,7 @@ class MainActivity : AppCompatActivity() {
             drawerLayout.closeDrawer(GravityCompat.START)
         }
         fileExplorer.attachTo(explorerContainer)
+        restoreSavedTreeUri()
 
         val initialText = if (editorView.text.isNullOrEmpty()) {
             "#include <iostream>\n\nint main() {\n    std::cout << \"Hello CppEditor\" << std::endl;\n    return 0;\n}\n"
@@ -191,25 +191,25 @@ class MainActivity : AppCompatActivity() {
 
         val actions = listOf(
             QuickBarAdapter.QuickAction("TAB", "Tab"),
-            QuickBarAdapter.QuickAction("SHIFT_TAB", "⇤"),
-            QuickBarAdapter.QuickAction("UNDO", "↶"),
-            QuickBarAdapter.QuickAction("REDO", "↷"),
-            QuickBarAdapter.QuickAction("DUP_LINE", "⧉L"),
-            QuickBarAdapter.QuickAction("MOVE_UP", "↑L"),
-            QuickBarAdapter.QuickAction("MOVE_DOWN", "↓L"),
+            QuickBarAdapter.QuickAction("SHIFT_TAB", "", R.drawable.ic_outdent),
+            QuickBarAdapter.QuickAction("UNDO", "", R.drawable.ic_undo),
+            QuickBarAdapter.QuickAction("REDO", "", R.drawable.ic_redo),
+            QuickBarAdapter.QuickAction("DUP_LINE", "", R.drawable.ic_duplicate_line),
+            QuickBarAdapter.QuickAction("MOVE_UP", "", R.drawable.ic_move_up),
+            QuickBarAdapter.QuickAction("MOVE_DOWN", "", R.drawable.ic_move_down),
             QuickBarAdapter.QuickAction("SNIPPETS", "{ }"),
             QuickBarAdapter.QuickAction("COMMENT", "//"),
-            QuickBarAdapter.QuickAction("FIND", "⌕"),
-            QuickBarAdapter.QuickAction("GOTO_LINE", "⇥L"),
-            QuickBarAdapter.QuickAction("QUICK_NAV", "⌘"),
-            QuickBarAdapter.QuickAction("RENAME", "✎Var"),
+            QuickBarAdapter.QuickAction("FIND", "", R.drawable.ic_find),
+            QuickBarAdapter.QuickAction("GOTO_LINE", "", R.drawable.ic_goto_line),
+            QuickBarAdapter.QuickAction("QUICK_NAV", "", R.drawable.ic_quick_nav),
+            QuickBarAdapter.QuickAction("RENAME", "", R.drawable.ic_rename_var),
             QuickBarAdapter.QuickAction("{", "{"),
             QuickBarAdapter.QuickAction("}", "}"),
             QuickBarAdapter.QuickAction("(", "("),
             QuickBarAdapter.QuickAction(")", ")"),
             QuickBarAdapter.QuickAction(";", ";"),
-            QuickBarAdapter.QuickAction("LEFT", "←"),
-            QuickBarAdapter.QuickAction("RIGHT", "→")
+            QuickBarAdapter.QuickAction("LEFT", "", R.drawable.ic_arrow_left),
+            QuickBarAdapter.QuickAction("RIGHT", "", R.drawable.ic_arrow_right)
         )
         quickBar.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         quickBar.adapter = QuickBarAdapter(actions) { action -> handleQuickAction(action) }
@@ -323,8 +323,19 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        // Animación de entrada post-carga
         setupEntranceAnimation()
+    }
+
+    private fun restoreSavedTreeUri() {
+        val saved = FileExplorerDialog.getSavedTreeUri(this) ?: return
+        val hasPermission = contentResolver.persistedUriPermissions.any {
+            it.uri == saved && it.isReadPermission && it.isWritePermission
+        }
+        if (hasPermission) {
+            fileExplorer.onDirectorySelected(saved)
+        } else {
+            FileExplorerDialog.clearSavedTreeUri(this)
+        }
     }
 
     private fun setupEntranceAnimation() {
@@ -336,9 +347,7 @@ class MainActivity : AppCompatActivity() {
             v.alpha = 0f
             v.translationY = offsetY
         }
-        val animationRunnable = Runnable {
-            entranceAnimationRunnable = null
-            if (isFinishing || isDestroyed || !drawerLayout.isAttachedToWindow) return@Runnable
+        drawerLayout.post {
             val duration = 240L
             val interpolator = DecelerateInterpolator()
             for (v in views) {
@@ -350,16 +359,10 @@ class MainActivity : AppCompatActivity() {
                     .start()
             }
         }
-        entranceAnimationRunnable = animationRunnable
-        drawerLayout.post(animationRunnable)
     }
 
     override fun onDestroy() {
-        if (::drawerLayout.isInitialized) {
-            entranceAnimationRunnable?.let { drawerLayout.removeCallbacks(it) }
-        }
-        entranceAnimationRunnable = null
-        if (::editorView.isInitialized) editorView.cleanup()
+        editorView.cleanup()
         super.onDestroy()
     }
 
@@ -434,10 +437,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Si el nombre no tiene extensión, añade ".cpp". Respeta extensiones explícitas
-     * (.h, .hpp, .c, .cc, .cxx, .txt, etc.).
-     */
     private fun ensureCppExtension(name: String): String {
         val trimmed = name.trim().ifEmpty { "main.cpp" }
         val lastDot = trimmed.lastIndexOf('.')
@@ -615,13 +614,13 @@ class MainActivity : AppCompatActivity() {
 
         val inputFind = EditText(this).apply {
             hint = "Buscar"
-            setSingleLine(true)
+            singleLine = true
             setTextColor(Color.parseColor("#E6E6E6"))
             setHintTextColor(Color.parseColor("#888888"))
         }
         val inputReplace = EditText(this).apply {
             hint = "Reemplazar"
-            setSingleLine(true)
+            singleLine = true
             setTextColor(Color.parseColor("#E6E6E6"))
             setHintTextColor(Color.parseColor("#888888"))
         }
@@ -778,7 +777,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setModifiedIndicator(modified: Boolean) {
-        tvModifiedIndicator.visibility = if (modified) View.VISIBLE else View.INVISIBLE
+        ivModifiedIndicator.visibility = if (modified) View.VISIBLE else View.INVISIBLE
     }
 
     private fun parseDiagnostic(line: String): Diagnostic? {
