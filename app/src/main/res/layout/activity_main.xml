@@ -5,14 +5,12 @@
     android:layout_height="match_parent"
     android:background="#1E1E1E">
 
-    <!-- Contenido principal -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
         android:background="#1E1E1E">
 
-        <!-- Barra superior compacta -->
         <LinearLayout
             android:id="@+id/topBar"
             android:layout_width="match_parent"
@@ -139,15 +137,15 @@
             android:focusableInTouchMode="false" />
     </LinearLayout>
 
-    <!-- Cajón izquierdo: explorador / pestañas -->
+    <!-- Cajón izquierdo: explorador + pestañas -->
     <LinearLayout
         android:id="@+id/leftDrawer"
-        android:layout_width="300dp"
+        android:layout_width="320dp"
         android:layout_height="match_parent"
         android:layout_gravity="start"
         android:orientation="vertical"
         android:background="#252526"
-        android:padding="12dp"
+        android:padding="10dp"
         android:clickable="true"
         android:focusable="true">
 
@@ -155,7 +153,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
-            android:text="EXPLORADOR"
+            android:text="EXPLORADOR DE ARCHIVOS"
             android:textColor="#858585"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -164,7 +162,7 @@
             android:id="@+id/btnOpen"
             android:layout_width="match_parent"
             android:layout_height="40dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:text="Abrir carpeta"
             android:textSize="12sp"
             android:textColor="#FFFFFF"
@@ -174,22 +172,35 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Selecciona una carpeta para explorar archivos .cpp/.h/.txt/CMakeLists.txt"
+            android:text="Archivos compatibles: .cpp .cc .cxx .h .hpp .c .txt CMakeLists.txt"
             android:textColor="#9A9A9A"
             android:textSize="10sp" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="2"
+            android:layout_marginTop="6dp">
+
+            <LinearLayout
+                android:id="@+id/explorerContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:background="#333333" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
             android:fontFamily="monospace"
-            android:text="PESTAÑAS / RECIENTES"
+            android:text="PESTAÑAS ABIERTAS"
             android:textColor="#858585"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -208,10 +219,10 @@
         </ScrollView>
     </LinearLayout>
 
-    <!-- Cajón derecho: consola / Termux / ajustes -->
+    <!-- Cajón derecho: consola + Termux + ajustes -->
     <LinearLayout
         android:id="@+id/rightDrawer"
-        android:layout_width="300dp"
+        android:layout_width="320dp"
         android:layout_height="match_parent"
         android:layout_gravity="end"
         android:orientation="vertical"
@@ -264,7 +275,7 @@
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="28dp"
+                android:layout_height="32dp"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
                 android:background="#2D2D30"
@@ -283,16 +294,56 @@
 
                 <Button
                     android:id="@+id/btnClearConsole"
-                    style="?android:attr/borderlessButtonStyle"
                     android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
+                    android:layout_height="28dp"
                     android:minWidth="0dp"
+                    android:minHeight="0dp"
                     android:paddingStart="8dp"
                     android:paddingEnd="8dp"
+                    android:background="#3E3E42"
+                    android:textAllCaps="false"
+                    android:singleLine="true"
+                    android:includeFontPadding="false"
                     android:focusable="false"
                     android:text="Limpiar"
                     android:textColor="#CCCCCC"
                     android:textSize="10sp" />
+
+                <Button
+                    android:id="@+id/btnCopyConsole"
+                    android:layout_width="wrap_content"
+                    android:layout_height="28dp"
+                    android:layout_marginStart="4dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:background="#3E3E42"
+                    android:textAllCaps="false"
+                    android:singleLine="true"
+                    android:includeFontPadding="false"
+                    android:focusable="false"
+                    android:text="Copiar"
+                    android:textColor="#CCCCCC"
+                    android:textSize="10sp" />
+
+                <Button
+                    android:id="@+id/btnRetryLast"
+                    android:layout_width="wrap_content"
+                    android:layout_height="28dp"
+                    android:layout_marginStart="4dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:background="#3E3E42"
+                    android:textAllCaps="false"
+                    android:singleLine="true"
+                    android:includeFontPadding="false"
+                    android:focusable="false"
+                    android:text="↻"
+                    android:textColor="#CCCCCC"
+                    android:textSize="12sp" />
             </LinearLayout>
 
             <ScrollView
