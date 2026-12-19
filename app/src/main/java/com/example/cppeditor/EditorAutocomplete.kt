@@ -2,6 +2,9 @@ package com.example.cppeditor
 
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
@@ -10,14 +13,42 @@ import android.widget.PopupWindow
 import android.widget.TextView
 
 /**
- * Autocompletado flotante para CppEditor.
- * - Sugerencias tras debounce desde EditorView.
- * - Palabras clave/std C++, cabeceras tras `#include <` y símbolos del archivo actual.
- * - Inserción limpia reemplazando solo el prefijo; sin bucles de TextWatcher.
+ * Autocompletado flotante con:
+ * - Etiqueta de categoría (kw/std/hdr/fn/type/var/snip).
+ * - Guard de comentarios y cadenas.
+ * - Prioridad: exacto > prefijo > contains > fuzzy.
+ * - Snippets (main, for, if, cout, include) que delegan a EditorView.insertSnippetInRange.
  */
 class EditorAutocomplete(private val editorView: EditorView) {
 
-    data class Suggestion(val text: String, val kind: String)
+    data class Suggestion(
+        val text: String,
+        val kind: String,
+        val snippetId: String? = null
+    ) {
+        val categoryLabel: String
+            get() = when (kind) {
+                "keyword" -> "kw"
+                "std" -> "std"
+                "header" -> "hdr"
+                "function" -> "fn"
+                "type" -> "type"
+                "variable" -> "var"
+                "snippet" -> "snip"
+                else -> "?"
+            }
+        val categoryColor: Int
+            get() = when (kind) {
+                "keyword" -> 0xFFC586C0.toInt()
+                "std" -> 0xFF569CD6.toInt()
+                "header" -> 0xFFCE9178.toInt()
+                "function" -> 0xFF4EC9B0.toInt()
+                "type" -> 0xFF4EC9B0.toInt()
+                "variable" -> 0xFF9CDCFE.toInt()
+                "snippet" -> 0xFFDCDCAA.toInt()
+                else -> 0xFFCCCCCC.toInt()
+            }
+    }
 
     private var popup: PopupWindow? = null
     private var suggestions: List<Suggestion> = emptyList()
@@ -28,48 +59,43 @@ class EditorAutocomplete(private val editorView: EditorView) {
 
     private val headers = listOf(
         "iostream", "vector", "string", "algorithm", "cmath",
-        "memory", "map", "set", "utility", "fstream"
+        "memory", "map", "set", "utility", "fstream", "cstdio",
+        "cstdlib", "cstring", "cstdint", "thread", "mutex", "chrono"
     )
 
-    private val defaultSuggestions: List<Suggestion> = listOf(
-        Suggestion("int", "keyword"),
-        Suggestion("void", "keyword"),
-        Suggestion("return", "keyword"),
-        Suggestion("for", "keyword"),
-        Suggestion("while", "keyword"),
-        Suggestion("if", "keyword"),
-        Suggestion("else", "keyword"),
-        Suggestion("class", "keyword"),
-        Suggestion("struct", "keyword"),
-        Suggestion("namespace", "keyword"),
-        Suggestion("template", "keyword"),
-        Suggestion("const", "keyword"),
-        Suggestion("auto", "keyword"),
-        Suggestion("bool", "keyword"),
-        Suggestion("char", "keyword"),
-        Suggestion("double", "keyword"),
-        Suggestion("float", "keyword"),
-        Suggestion("long", "keyword"),
-        Suggestion("short", "keyword"),
-        Suggestion("unsigned", "keyword"),
-        Suggestion("static", "keyword"),
-        Suggestion("virtual", "keyword"),
-        Suggestion("override", "keyword"),
-        Suggestion("new", "keyword"),
-        Suggestion("delete", "keyword"),
-        Suggestion("nullptr", "keyword"),
-        Suggestion("true", "keyword"),
-        Suggestion("false", "keyword"),
-        Suggestion("std::cout", "std"),
-        Suggestion("std::endl", "std"),
-        Suggestion("std::string", "std"),
-        Suggestion("std::vector", "std"),
-        Suggestion("std::map", "std"),
-        Suggestion("std::set", "std"),
-        Suggestion("std::pair", "std"),
-        Suggestion("std::shared_ptr", "std"),
-        Suggestion("std::unique_ptr", "std")
+    private val keywords = listOf(
+        "int", "void", "return", "for", "while", "if", "else",
+        "class", "struct", "namespace", "template", "const", "auto",
+        "bool", "char", "double", "float", "long", "short",
+        "unsigned", "static", "virtual", "override", "new", "delete",
+        "nullptr", "true", "false", "break", "continue", "switch",
+        "case", "default", "public", "private", "protected", "using",
+        "typedef", "enum", "union", "extern", "inline", "volatile",
+        "mutable", "constexpr", "noexcept", "final"
     )
+
+    private val stdItems = listOf(
+        "std::cout", "std::cin", "std::cerr", "std::endl",
+        "std::string", "std::vector", "std::map", "std::set",
+        "std::pair", "std::shared_ptr", "std::unique_ptr",
+        "std::make_shared", "std::make_unique"
+    )
+
+    private val snippetItems = listOf(
+        Suggestion("main", "snippet", "main"),
+        Suggestion("for", "snippet", "for"),
+        Suggestion("if", "snippet", "if"),
+        Suggestion("cout", "snippet", "cout"),
+        Suggestion("include", "snippet", "include")
+    )
+
+    private val defaultSuggestions: List<Suggestion> by lazy {
+        buildList {
+            keywords.forEach { add(Suggestion(it, "keyword")) }
+            stdItems.forEach { add(Suggestion(it, "std")) }
+            snippetItems.forEach { add(it) }
+        }
+    }
 
     fun refresh() {
         if (!editorView.isAttachedToWindow || !editorView.isFocused) {
@@ -84,6 +110,11 @@ class EditorAutocomplete(private val editorView: EditorView) {
         }
         val cursor = editorView.selectionStart.coerceIn(0, content.length)
 
+        if (isInsideCommentOrString(content, cursor)) {
+            dismiss()
+            return
+        }
+
         val beforeCursor = content.substring(0, cursor)
         val includeMatch = includeRegex.find(beforeCursor)
         val candidates: List<Suggestion>
@@ -93,7 +124,7 @@ class EditorAutocomplete(private val editorView: EditorView) {
             prefixStart = cursor - prefix.length
             prefixEnd = cursor
             candidates = headers
-                .filter { it.startsWith(prefix) }
+                .filter { it.startsWith(prefix, ignoreCase = true) }
                 .map { Suggestion(it, "header") }
         } else {
             var start = cursor
@@ -116,10 +147,20 @@ class EditorAutocomplete(private val editorView: EditorView) {
             prefixEnd = cursor
 
             val symbols = extractFileSymbols(content)
-            candidates = (defaultSuggestions + symbols)
-                .filter { it.text.startsWith(prefix) && it.text != prefix }
+            val pool = defaultSuggestions + symbols
+
+            candidates = pool
+                .map { it to matchScore(it.text, prefix) }
+                .filter { it.second >= 0 && it.first.text != prefix }
+                .sortedWith(
+                    compareBy(
+                        { it.second },
+                        { kindPriority(it.first.kind) },
+                        { it.first.text.length }
+                    )
+                )
+                .map { it.first }
                 .distinctBy { it.text }
-                .sortedWith(compareBy({ kindPriority(it.kind) }, { it.text.length }))
                 .take(12)
         }
 
@@ -142,63 +183,148 @@ class EditorAutocomplete(private val editorView: EditorView) {
     fun isShowing(): Boolean = popup?.isShowing == true
 
     private fun kindPriority(kind: String): Int = when (kind) {
-        "header" -> 0
-        "keyword" -> 1
-        "std" -> 2
-        "symbol" -> 3
-        else -> 4
+        "function" -> 0
+        "variable" -> 1
+        "type" -> 2
+        "keyword" -> 3
+        "std" -> 4
+        "header" -> 5
+        "snippet" -> 6
+        else -> 7
     }
 
-    private fun colorFor(kind: String): Int = when (kind) {
-        "keyword" -> Color.parseColor("#C586C0")
-        "std" -> Color.parseColor("#569CD6")
-        "header" -> Color.parseColor("#CE9178")
-        else -> Color.parseColor("#4EC9B0")
+    private fun matchScore(text: String, prefix: String): Int {
+        if (prefix.isEmpty()) return 0
+        if (text == prefix) return 0
+        if (text.startsWith(prefix, ignoreCase = true)) return 1
+        if (text.contains(prefix, ignoreCase = true)) return 2
+        val t = text.lowercase()
+        val p = prefix.lowercase()
+        var pi = 0
+        for (c in t) {
+            if (pi < p.length && c == p[pi]) pi++
+        }
+        if (pi == p.length) return 3
+        return -1
     }
 
     private fun extractFileSymbols(content: String): List<Suggestion> {
-        val names = LinkedHashSet<String>()
+        val names = LinkedHashMap<String, String>()
 
         CppCodeAnalyzer.listFunctionsAndIncludes(content).forEach {
-            if (it.kind == "función") names.add(it.label)
+            if (it.kind == "función") names[it.label] = "function"
         }
 
         Regex("""\b(?:struct|class|enum)\s+([A-Za-z_]\w*)""")
             .findAll(content)
-            .forEach { names.add(it.groupValues[1]) }
+            .forEach { names[it.groupValues[1]] = "type" }
 
         Regex("""\b(?:int|float|double|char|bool|auto|long|short|unsigned|size_t|std::\w+)\s+([A-Za-z_]\w*)\s*[=;,)]""")
             .findAll(content)
-            .forEach { names.add(it.groupValues[1]) }
+            .forEach { names[it.groupValues[1]] = "variable" }
 
-        return names
-            .filter { CppCodeAnalyzer.isValidIdentifier(it) && !CppCodeAnalyzer.isKeyword(it) }
-            .map { Suggestion(it, "symbol") }
+        return names.entries
+            .filter { CppCodeAnalyzer.isValidIdentifier(it.key) && !CppCodeAnalyzer.isKeyword(it.key) }
+            .map { Suggestion(it.key, it.value) }
+    }
+
+    private fun isInsideCommentOrString(content: String, cursor: Int): Boolean {
+        val n = cursor.coerceIn(0, content.length)
+        var inLineComment = false
+        var inBlockComment = false
+        var inString = false
+        var inChar = false
+
+        var i = 0
+        while (i < n) {
+            val c = content[i]
+            if (inLineComment) {
+                if (c == '\n') inLineComment = false
+                i++
+                continue
+            }
+            if (inBlockComment) {
+                if (c == '*' && i + 1 < n && content[i + 1] == '/') {
+                    inBlockComment = false
+                    i += 2
+                    continue
+                }
+                i++
+                continue
+            }
+            if (inString) {
+                if (c == '\\' && i + 1 < n) {
+                    i += 2
+                    continue
+                }
+                if (c == '"') inString = false
+                i++
+                continue
+            }
+            if (inChar) {
+                if (c == '\\' && i + 1 < n) {
+                    i += 2
+                    continue
+                }
+                if (c == '\'') inChar = false
+                i++
+                continue
+            }
+            if (c == '/' && i + 1 < n) {
+                if (content[i + 1] == '/') { inLineComment = true; i += 2; continue }
+                if (content[i + 1] == '*') { inBlockComment = true; i += 2; continue }
+            }
+            if (c == '"') { inString = true; i++; continue }
+            if (c == '\'') { inChar = true; i++; continue }
+            i++
+        }
+        return inLineComment || inBlockComment || inString || inChar
     }
 
     private fun showPopup() {
         dismiss()
         val context = editorView.context
-        val container = LinearLayout(context).apply {
+        val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.parseColor("#252526"))
+            setBackgroundColor(Color.parseColor("#23272E"))
             setPadding(dp(4), dp(2), dp(4), dp(2))
         }
 
         for (s in suggestions) {
-            val tv = TextView(context).apply {
-                text = s.text
-                textSize = 12f
-                setTextColor(colorFor(s.kind))
-                setPadding(dp(8), dp(4), dp(8), dp(4))
+            val item = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6), dp(4), dp(6), dp(4))
+                setBackgroundColor(Color.parseColor("#2C313A"))
                 setOnClickListener { onSuggestionClicked(s) }
             }
-            container.addView(tv)
+            val badge = TextView(context).apply {
+                text = s.categoryLabel
+                textSize = 9f
+                setTextColor(s.categoryColor)
+                setPadding(dp(3), dp(1), dp(3), dp(1))
+                setBackgroundColor(Color.parseColor("#353B45"))
+            }
+            item.addView(badge)
+            val tv = TextView(context).apply {
+                text = s.text
+                textSize = 13f
+                setTextColor(Color.parseColor("#E6E6E6"))
+                setPadding(dp(5), 0, 0, 0)
+            }
+            item.addView(tv)
+            item.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(dp(2), 0, dp(2), 0)
+            }
+            row.addView(item)
         }
 
         val scroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
-            addView(container)
+            addView(row)
         }
 
         val popup = PopupWindow(
@@ -246,7 +372,11 @@ class EditorAutocomplete(private val editorView: EditorView) {
         val end = prefixEnd
         dismiss()
         if (start >= 0 && end >= start) {
-            editorView.insertAutocomplete(s.text, start, end)
+            if (s.snippetId != null) {
+                editorView.insertSnippetInRange(s.snippetId, start, end)
+            } else {
+                editorView.insertAutocomplete(s.text, start, end)
+            }
         }
     }
 
