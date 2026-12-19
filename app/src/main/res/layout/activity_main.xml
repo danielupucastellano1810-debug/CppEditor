@@ -164,7 +164,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Archivos compatibles: .cpp .cc .cxx .h .hpp .c .txt CMakeLists.txt"
+            android:text="Archivos: .cpp .cc .cxx .h .hpp .c .txt CMakeLists.txt"
             android:textColor="@color/text_muted"
             android:textSize="10sp" />
 
@@ -180,6 +180,48 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical" />
         </ScrollView>
+
+        <LinearLayout
+            android:id="@+id/explorerBottomBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnNewFile"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="4dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:background="@drawable/bg_chip"
+                android:textAllCaps="false"
+                android:singleLine="true"
+                android:text="Archivo"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnNewFolder"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:layout_marginStart="4dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:background="@drawable/bg_chip"
+                android:textAllCaps="false"
+                android:singleLine="true"
+                android:text="Carpeta"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp" />
+        </LinearLayout>
 
         <View
             android:layout_width="match_parent"
