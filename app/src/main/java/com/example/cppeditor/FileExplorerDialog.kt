@@ -19,8 +19,8 @@ import java.io.OutputStreamWriter
 
 /**
  * Explorador SAF basado en contenedor.
- * - Persiste permisos de árbol.
- * - Renderiza árbol de carpetas/archivos compatibles.
+ * - Persiste permisos de árbol y guarda la última treeUri en SharedPreferences.
+ * - Renderiza árbol de carpetas/archivos compatibles con íconos vectoriales.
  * - "Nuevo archivo" con extensión .cpp por defecto si no se indica extensión.
  */
 class FileExplorerDialog(
@@ -43,8 +43,14 @@ class FileExplorerDialog(
             context.contentResolver.takePersistableUriPermission(treeUri, flags)
         } catch (_: SecurityException) {
         }
-        rootDocument = DocumentFile.fromTreeUri(context, treeUri)
-        currentDocument = rootDocument
+        val doc = DocumentFile.fromTreeUri(context, treeUri)
+        if (doc == null) {
+            clearSavedTreeUri(context)
+            return
+        }
+        rootDocument = doc
+        currentDocument = doc
+        saveTreeUri(context, treeUri)
         render()
     }
 
@@ -69,14 +75,14 @@ class FileExplorerDialog(
         }
 
         if (rootDocument != null && doc.uri != rootDocument?.uri) {
-            container.addView(makeButton("⬆ ..") {
+            container.addView(makeButton("..", R.drawable.ic_folder_up) {
                 currentDocument = doc.parentFile ?: rootDocument
                 render()
             })
         }
 
         if (doc.isDirectory) {
-            container.addView(makeButton("➕ Nuevo archivo") {
+            container.addView(makeButton("Nuevo archivo", R.drawable.ic_add_file) {
                 showNewFileDialog(doc)
             })
         }
@@ -107,9 +113,9 @@ class FileExplorerDialog(
         }
 
         for (file in children) {
-            val prefix = if (file.isDirectory) "📁 " else "📄 "
-            val label = prefix + (file.name ?: "?")
-            container.addView(makeButton(label) {
+            val icon = if (file.isDirectory) R.drawable.ic_folder else R.drawable.ic_file
+            val label = file.name ?: "?"
+            container.addView(makeButton(label, icon) {
                 if (file.isDirectory) {
                     currentDocument = file
                     render()
@@ -165,7 +171,7 @@ class FileExplorerDialog(
         return if (hasExtension) trimmed else "$trimmed.cpp"
     }
 
-    private fun makeButton(label: String, onClick: () -> Unit): Button {
+    private fun makeButton(label: String, iconRes: Int? = null, onClick: () -> Unit): Button {
         return Button(context).apply {
             text = label
             textSize = 12f
@@ -180,6 +186,10 @@ class FileExplorerDialog(
                 setMargins(0, 0, 0, dp(2))
             }
             setPadding(dp(10), 0, dp(10), 0)
+            if (iconRes != null) {
+                setCompoundDrawablesWithIntrinsicBounds(iconRes, 0, 0, 0)
+                compoundDrawablePadding = dp(8)
+            }
             setOnClickListener { onClick() }
         }
     }
@@ -187,12 +197,39 @@ class FileExplorerDialog(
     private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val PREFS_NAME = "cpp_editor_prefs"
+        private const val KEY_TREE_URI = "last_tree_uri"
+
         private val allowedExtensions = listOf(
             ".cpp", ".cc", ".cxx", ".c++",
             ".h", ".hpp", ".hh", ".hxx",
             ".c", ".txt"
         )
         private val allowedNames = listOf("CMakeLists.txt")
+
+        private fun saveTreeUri(context: Context, uri: Uri) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_TREE_URI, uri.toString())
+                .apply()
+        }
+
+        fun getSavedTreeUri(context: Context): Uri? {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val saved = prefs.getString(KEY_TREE_URI, null) ?: return null
+            return try {
+                Uri.parse(saved)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun clearSavedTreeUri(context: Context) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_TREE_URI)
+                .apply()
+        }
 
         fun readFileContent(context: Context, file: DocumentFile): String? {
             return try {
