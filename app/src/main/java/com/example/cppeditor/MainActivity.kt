@@ -80,6 +80,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvFontSize: TextView
 
     private var lastConsoleAction: (() -> Unit)? = null
+    private var entranceAnimationRunnable: Runnable? = null
 
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
@@ -335,7 +336,9 @@ class MainActivity : AppCompatActivity() {
             v.alpha = 0f
             v.translationY = offsetY
         }
-        drawerLayout.post {
+        val animationRunnable = Runnable {
+            entranceAnimationRunnable = null
+            if (isFinishing || isDestroyed || !drawerLayout.isAttachedToWindow) return@Runnable
             val duration = 240L
             val interpolator = DecelerateInterpolator()
             for (v in views) {
@@ -347,10 +350,16 @@ class MainActivity : AppCompatActivity() {
                     .start()
             }
         }
+        entranceAnimationRunnable = animationRunnable
+        drawerLayout.post(animationRunnable)
     }
 
     override fun onDestroy() {
-        editorView.cleanup()
+        if (::drawerLayout.isInitialized) {
+            entranceAnimationRunnable?.let { drawerLayout.removeCallbacks(it) }
+        }
+        entranceAnimationRunnable = null
+        if (::editorView.isInitialized) editorView.cleanup()
         super.onDestroy()
     }
 
