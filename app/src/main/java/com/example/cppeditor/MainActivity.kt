@@ -5,7 +5,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -23,6 +22,7 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -121,6 +121,8 @@ class MainActivity : AppCompatActivity() {
         val btnCompile = findViewById<Button>(R.id.btnCompile)
         val btnLeftDrawer = findViewById<View>(R.id.btnLeftDrawer)
         val btnRightDrawer = findViewById<View>(R.id.btnRightDrawer)
+        val btnNewFile = findViewById<View>(R.id.btnNewFile)
+        val btnNewFolder = findViewById<View>(R.id.btnNewFolder)
 
         tvActiveFile = findViewById(R.id.tvActiveFile)
         ivModifiedIndicator = findViewById(R.id.tvModifiedIndicator)
@@ -154,24 +156,26 @@ class MainActivity : AppCompatActivity() {
         fileExplorer.attachTo(explorerContainer)
         restoreSavedTreeUri()
 
-        val initialText = if (editorView.text.isNullOrEmpty()) {
-            "#include <iostream>\n\nint main() {\n    std::cout << \"Hello CppEditor\" << std::endl;\n    return 0;\n}\n"
-        } else editorView.text.toString()
-
-        val initialTab = SessionTab(
-            key = activeTabKey,
-            name = "main.cpp",
-            file = null,
-            content = initialText,
-            modified = false
-        )
-        sessionTabs.add(initialTab)
-        editorView.setTextSilently(initialText)
-        editorView.resetUndoHistory()
-        editorView.syncToNative()
-        updateActiveTabName("main.cpp")
-        setModifiedIndicator(false)
-        renderSessionTabs()
+        val restoredSession = savedInstanceState != null && restoreSessionFromBundle(savedInstanceState)
+        if (!restoredSession) {
+            val initialText = if (editorView.text.isNullOrEmpty()) {
+                "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code\" << std::endl;\n    return 0;\n}\n"
+            } else editorView.text.toString()
+            val initialTab = SessionTab(
+                key = activeTabKey,
+                name = "main.cpp",
+                file = null,
+                content = initialText,
+                modified = false
+            )
+            sessionTabs.add(initialTab)
+            editorView.setTextSilently(initialText)
+            editorView.resetUndoHistory()
+            editorView.syncToNative()
+            updateActiveTabName("main.cpp")
+            setModifiedIndicator(false)
+            renderSessionTabs()
+        }
         tvFontSize.text = "${editorView.getFontSizeSp().toInt()}sp"
 
         editorView.onDocumentModified = {
@@ -202,7 +206,6 @@ class MainActivity : AppCompatActivity() {
             QuickBarAdapter.QuickAction("FIND", "", R.drawable.ic_find),
             QuickBarAdapter.QuickAction("GOTO_LINE", "", R.drawable.ic_goto_line),
             QuickBarAdapter.QuickAction("QUICK_NAV", "", R.drawable.ic_quick_nav),
-            QuickBarAdapter.QuickAction("RENAME", "", R.drawable.ic_rename_var),
             QuickBarAdapter.QuickAction("{", "{"),
             QuickBarAdapter.QuickAction("}", "}"),
             QuickBarAdapter.QuickAction("(", "("),
@@ -251,7 +254,7 @@ class MainActivity : AppCompatActivity() {
 
         btnCopyConsole.setOnClickListener {
             val clip = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clip.setPrimaryClip(ClipData.newPlainText("CppEditor Console", tvConsoleOutput.text))
+            clip.setPrimaryClip(ClipData.newPlainText("Brace Code Console", tvConsoleOutput.text))
             Toast.makeText(this, "Salida copiada", Toast.LENGTH_SHORT).show()
         }
 
@@ -275,6 +278,9 @@ class MainActivity : AppCompatActivity() {
                 drawerLayout.openDrawer(GravityCompat.END)
             }
         }
+
+        btnNewFile.setOnClickListener { fileExplorer.createFileInCurrent() }
+        btnNewFolder.setOnClickListener { fileExplorer.createFolderInCurrent() }
 
         btnInstallTermux.setOnClickListener {
             try {
@@ -324,6 +330,69 @@ class MainActivity : AppCompatActivity() {
         })
 
         setupEntranceAnimation()
+
+        if (savedInstanceState != null) {
+            val cursor = savedInstanceState.getInt(KEY_CURSOR, -1)
+            val sx = savedInstanceState.getInt(KEY_SCROLL_X, 0)
+            val sy = savedInstanceState.getInt(KEY_SCROLL_Y, 0)
+            editorView.post {
+                if (cursor >= 0) {
+                    val len = editorView.text?.length ?: 0
+                    editorView.setSelection(cursor.coerceIn(0, len))
+                }
+                editorView.scrollTo(sx, sy)
+                editorView.ensureCursorVisibleNow()
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_ACTIVE_TAB, activeTabKey)
+        outState.putInt(KEY_TAB_COUNT, sessionTabs.size)
+        sessionTabs.forEachIndexed { i, tab ->
+            outState.putString("tab_${i}_key", tab.key)
+            outState.putString("tab_${i}_name", tab.name)
+            outState.putString("tab_${i}_content", tab.content)
+            outState.putBoolean("tab_${i}_modified", tab.modified)
+            outState.putString("tab_${i}_uri", tab.file?.uri?.toString())
+        }
+        outState.putInt(KEY_CURSOR, editorView.selectionStart)
+        outState.putInt(KEY_SCROLL_X, editorView.scrollX)
+        outState.putInt(KEY_SCROLL_Y, editorView.scrollY)
+    }
+
+    private fun restoreSessionFromBundle(state: Bundle): Boolean {
+        val count = state.getInt(KEY_TAB_COUNT, 0)
+        if (count == 0) return false
+        sessionTabs.clear()
+        for (i in 0 until count) {
+            val key = state.getString("tab_${i}_key") ?: continue
+            val name = state.getString("tab_${i}_name") ?: "main.cpp"
+            val content = state.getString("tab_${i}_content") ?: ""
+            val modified = state.getBoolean("tab_${i}_modified", false)
+            val uriStr = state.getString("tab_${i}_uri")
+            val file = uriStr?.let {
+                try {
+                    DocumentFile.fromSingleUri(this, Uri.parse(it))
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            sessionTabs.add(SessionTab(key, name, file, content, modified))
+        }
+        if (sessionTabs.isEmpty()) return false
+        val savedActive = state.getString(KEY_ACTIVE_TAB)
+        val active = sessionTabs.firstOrNull { it.key == savedActive } ?: sessionTabs.first()
+        activeTabKey = active.key
+        currentFile = active.file
+        editorView.setTextSilently(active.content)
+        editorView.resetUndoHistory()
+        editorView.syncToNative()
+        updateActiveTabName(active.name)
+        setModifiedIndicator(active.modified)
+        renderSessionTabs()
+        return true
     }
 
     private fun restoreSavedTreeUri() {
@@ -614,13 +683,13 @@ class MainActivity : AppCompatActivity() {
 
         val inputFind = EditText(this).apply {
             hint = "Buscar"
-            setSingleLine(true)
+            singleLine = true
             setTextColor(Color.parseColor("#E6E6E6"))
             setHintTextColor(Color.parseColor("#888888"))
         }
         val inputReplace = EditText(this).apply {
             hint = "Reemplazar"
-            setSingleLine(true)
+            singleLine = true
             setTextColor(Color.parseColor("#E6E6E6"))
             setHintTextColor(Color.parseColor("#888888"))
         }
@@ -708,8 +777,55 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Reemplazadas: $count", Toast.LENGTH_SHORT).show()
             refreshMatches(false)
         })
+        btnRow.addView(makeBtn("Renombrar") {
+            val oldName = inputFind.text.toString().trim()
+            val newName = inputReplace.text.toString().trim()
+            when {
+                oldName.isEmpty() || newName.isEmpty() ->
+                    Toast.makeText(this, "Rellena Buscar y Reemplazar", Toast.LENGTH_SHORT).show()
+                oldName == newName ->
+                    Toast.makeText(this, "El nombre no cambió", Toast.LENGTH_SHORT).show()
+                else -> {
+                    val matchesFound = editorView.findSymbolOccurrences(oldName)
+                    if (matchesFound.isEmpty()) {
+                        Toast.makeText(this, "No hay ocurrencias de '$oldName'", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val linesList = matchesFound.map { it.line }.distinct().sorted()
+                        val preview = buildString {
+                            append("Renombrar '").append(oldName).append("' → '").append(newName).append("'\n\n")
+                            append("Ocurrencias: ").append(matchesFound.size)
+                            append("\nLíneas: ").append(linesList.take(15).joinToString(", "))
+                            if (linesList.size > 15) append("… y ${linesList.size - 15} más")
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("Renombrar variable")
+                            .setMessage(preview)
+                            .setPositiveButton("Renombrar") { _, _ ->
+                                val count = editorView.renameSymbol(oldName, newName)
+                                when {
+                                    count > 0 -> {
+                                        editorView.syncToNative()
+                                        appendConsole("[RENAME] '$oldName' -> '$newName' ($count reemplazos)")
+                                        Toast.makeText(this, "Renombradas $count ocurrencias", Toast.LENGTH_SHORT).show()
+                                    }
+                                    count < 0 ->
+                                        Toast.makeText(this, "Identificador inválido", Toast.LENGTH_SHORT).show()
+                                    else ->
+                                        Toast.makeText(this, "Sin cambios", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .setNegativeButton("Cancelar", null)
+                            .show()
+                    }
+                }
+            }
+        })
 
-        box.addView(btnRow)
+        val btnRowScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(btnRow)
+        }
+        box.addView(btnRowScroll)
 
         inputFind.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -761,7 +877,6 @@ class MainActivity : AppCompatActivity() {
             "FIND" -> showFindReplaceDialog()
             "GOTO_LINE" -> showGoToLineDialog()
             "QUICK_NAV" -> showQuickNavigateDialog()
-            "RENAME" -> showRenameSymbolDialog()
             "LEFT" -> editorView.moveCursorBy(-1)
             "RIGHT" -> editorView.moveCursorBy(1)
             else -> {
@@ -856,4 +971,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val KEY_ACTIVE_TAB = "state_active_tab"
+        private const val KEY_TAB_COUNT = "state_tab_count"
+        private const val KEY_CURSOR = "state_cursor"
+        private const val KEY_SCROLL_X = "state_scroll_x"
+        private const val KEY_SCROLL_Y = "state_scroll_y"
+    }
 }
