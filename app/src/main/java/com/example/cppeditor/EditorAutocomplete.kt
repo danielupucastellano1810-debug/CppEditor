@@ -2,9 +2,6 @@ package com.example.cppeditor
 
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
@@ -16,8 +13,8 @@ import android.widget.TextView
  * Autocompletado flotante con:
  * - Etiqueta de categoría (kw/std/hdr/fn/type/var/snip).
  * - Guard de comentarios y cadenas.
- * - Prioridad: exacto > prefijo > contains > fuzzy.
- * - Snippets (main, for, if, cout, include) que delegan a EditorView.insertSnippetInRange.
+ * - Prioridad: exacto > prefijo/sufijo tras :: > contains > fuzzy.
+ * - Reemplazo exacto del rango del prefijo/token y ajuste de cursor.
  */
 class EditorAutocomplete(private val editorView: EditorView) {
 
@@ -150,8 +147,8 @@ class EditorAutocomplete(private val editorView: EditorView) {
             val pool = defaultSuggestions + symbols
 
             candidates = pool
-                .map { it to matchScore(it.text, prefix) }
-                .filter { it.second >= 0 && it.first.text != prefix }
+                .map { it to matchScore(it, prefix) }
+                .filter { (s, score) -> score >= 0 && (s.text != prefix || s.snippetId != null) }
                 .sortedWith(
                     compareBy(
                         { it.second },
@@ -193,10 +190,17 @@ class EditorAutocomplete(private val editorView: EditorView) {
         else -> 7
     }
 
-    private fun matchScore(text: String, prefix: String): Int {
+    private fun matchScore(s: Suggestion, prefix: String): Int {
         if (prefix.isEmpty()) return 0
-        if (text == prefix) return 0
+        val text = s.text
+        if (text == prefix) return if (s.snippetId != null) 0 else -1
         if (text.startsWith(prefix, ignoreCase = true)) return 1
+        val idx = text.lastIndexOf("::")
+        if (idx >= 0 && idx + 2 <= text.length &&
+            text.substring(idx + 2).startsWith(prefix, ignoreCase = true)
+        ) {
+            return 1
+        }
         if (text.contains(prefix, ignoreCase = true)) return 2
         val t = text.lowercase()
         val p = prefix.lowercase()
@@ -372,10 +376,10 @@ class EditorAutocomplete(private val editorView: EditorView) {
         val end = prefixEnd
         dismiss()
         if (start >= 0 && end >= start) {
-            if (s.snippetId != null) {
-                editorView.insertSnippetInRange(s.snippetId, start, end)
-            } else {
-                editorView.insertAutocomplete(s.text, start, end)
+            when {
+                s.kind == "header" -> editorView.insertHeaderAutocomplete(s.text, start, end)
+                s.snippetId != null -> editorView.insertSnippetInRange(s.snippetId, start, end)
+                else -> editorView.insertAutocomplete(s.text, start, end)
             }
         }
     }
