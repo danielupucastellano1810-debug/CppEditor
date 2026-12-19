@@ -3,21 +3,22 @@ package com.example.cppeditor
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
-import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.GravityCompat
 import androidx.documentfile.provider.DocumentFile
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import java.text.SimpleDateFormat
@@ -29,11 +30,12 @@ class MainActivity : AppCompatActivity() {
     private data class SessionTab(
         val key: String,
         val name: String,
-        var file: DocumentFile?,
+        val file: DocumentFile?,
         var content: String,
         var modified: Boolean = false
     )
 
+    private lateinit var drawerLayout: DrawerLayout
     private lateinit var editorView: EditorView
     private lateinit var fileExplorer: FileExplorerDialog
     private var currentFile: DocumentFile? = null
@@ -41,9 +43,6 @@ class MainActivity : AppCompatActivity() {
 
     private val sessionTabs = ArrayList<SessionTab>()
     private lateinit var tabContainer: LinearLayout
-    private lateinit var searchReplaceBar: LinearLayout
-    private lateinit var etFind: EditText
-    private lateinit var etReplace: EditText
 
     private lateinit var tvActiveFile: TextView
     private lateinit var tvModifiedIndicator: TextView
@@ -51,6 +50,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var consolePanel: LinearLayout
     private lateinit var tvConsoleOutput: TextView
     private lateinit var consoleScroll: ScrollView
+
+    private lateinit var tvTermuxStatus: TextView
+    private lateinit var btnInstallTermux: Button
+    private lateinit var tvFontSize: TextView
 
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
@@ -68,12 +71,14 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        drawerLayout = findViewById(R.id.drawerLayout)
         editorView = findViewById(R.id.editorView)
         val quickBar = findViewById<RecyclerView>(R.id.quickBar)
         val btnOpen = findViewById<Button>(R.id.btnOpen)
         val btnSave = findViewById<Button>(R.id.btnSave)
         val btnCompile = findViewById<Button>(R.id.btnCompile)
-        val btnToggleConsole = findViewById<Button>(R.id.btnToggleConsole)
+        val btnLeftDrawer = findViewById<Button>(R.id.btnLeftDrawer)
+        val btnRightDrawer = findViewById<Button>(R.id.btnRightDrawer)
 
         tvActiveFile = findViewById(R.id.tvActiveFile)
         tvModifiedIndicator = findViewById(R.id.tvModifiedIndicator)
@@ -84,9 +89,14 @@ class MainActivity : AppCompatActivity() {
         tvConsoleOutput = findViewById(R.id.tvConsoleOutput)
         consoleScroll = findViewById(R.id.consoleScroll)
         val btnClearConsole = findViewById<Button>(R.id.btnClearConsole)
-        val btnCloseConsole = findViewById<Button>(R.id.btnCloseConsole)
 
-        attachSessionTabsAndToolsBar()
+        tvTermuxStatus = findViewById(R.id.tvTermuxStatus)
+        btnInstallTermux = findViewById(R.id.btnInstallTermux)
+        tvFontSize = findViewById(R.id.tvFontSize)
+        val btnFontMinus = findViewById<Button>(R.id.btnFontMinus)
+        val btnFontPlus = findViewById<Button>(R.id.btnFontPlus)
+
+        tabContainer = findViewById(R.id.tabContainer)
 
         val initialText = if (editorView.text.isNullOrEmpty()) {
             "#include <iostream>\n\nint main() {\n    std::cout << \"Hello CppEditor\" << std::endl;\n    return 0;\n}\n"
@@ -108,6 +118,7 @@ class MainActivity : AppCompatActivity() {
         updateActiveTabName("main.cpp")
         setModifiedIndicator(false)
         renderSessionTabs()
+        tvFontSize.text = "${editorView.getFontSizeSp().toInt()}sp"
 
         editorView.onDocumentModified = {
             setModifiedIndicator(true)
@@ -120,6 +131,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        editorView.onRequestRenameSymbol = { oldName ->
+            showRenameSymbolDialog(oldName)
+        }
+
         val actions = listOf(
             QuickBarAdapter.QuickAction("TAB", "Tab"),
             QuickBarAdapter.QuickAction("SHIFT_TAB", "⇤"),
@@ -129,7 +144,6 @@ class MainActivity : AppCompatActivity() {
             QuickBarAdapter.QuickAction("MOVE_UP", "↑L"),
             QuickBarAdapter.QuickAction("MOVE_DOWN", "↓L"),
             QuickBarAdapter.QuickAction("SNIPPETS", "{ }"),
-            QuickBarAdapter.QuickAction("FIND", "⌕"),
             QuickBarAdapter.QuickAction("RENAME", "✎Var"),
             QuickBarAdapter.QuickAction("{", "{"),
             QuickBarAdapter.QuickAction("}", "}"),
@@ -172,108 +186,74 @@ class MainActivity : AppCompatActivity() {
             }
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             appendConsole("[BUILD] $msg")
-            setConsoleVisible(true)
+            refreshTermuxStatus()
+            drawerLayout.openDrawer(GravityCompat.END)
         }
 
-        btnToggleConsole.setOnClickListener {
-            setConsoleVisible(consolePanel.visibility != View.VISIBLE)
-        }
-        btnCloseConsole.setOnClickListener {
-            setConsoleVisible(false)
-        }
         btnClearConsole.setOnClickListener {
             tvConsoleOutput.text = ""
         }
+
+        btnLeftDrawer.setOnClickListener {
+            if (drawerLayout.isDrawerOpen(GravityCompat.START)) {
+                drawerLayout.closeDrawer(GravityCompat.START)
+            } else {
+                drawerLayout.openDrawer(GravityCompat.START)
+            }
+        }
+
+        btnRightDrawer.setOnClickListener {
+            if (drawerLayout.isDrawerOpen(GravityCompat.END)) {
+                drawerLayout.closeDrawer(GravityCompat.END)
+            } else {
+                refreshTermuxStatus()
+                drawerLayout.openDrawer(GravityCompat.END)
+            }
+        }
+
+        btnInstallTermux.setOnClickListener {
+            try {
+                val intent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://f-droid.org/packages/com.termux/")
+                )
+                startActivity(intent)
+            } catch (e: Exception) {
+                Toast.makeText(this, "No se pudo abrir el enlace de Termux", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        btnFontMinus.setOnClickListener {
+            editorView.adjustFontSize(-1f)
+            tvFontSize.text = "${editorView.getFontSizeSp().toInt()}sp"
+        }
+
+        btnFontPlus.setOnClickListener {
+            editorView.adjustFontSize(1f)
+            tvFontSize.text = "${editorView.getFontSizeSp().toInt()}sp"
+        }
+
+        refreshTermuxStatus()
     }
 
-    private fun attachSessionTabsAndToolsBar() {
-        val parent = editorView.parent as? LinearLayout ?: return
-        if (parent.orientation != LinearLayout.VERTICAL) return
-        val index = parent.indexOfChild(editorView)
-        if (index < 0) return
-
-        val tabScroll = HorizontalScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-            setBackgroundColor(Color.parseColor("#252526"))
-            isHorizontalScrollBarEnabled = false
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        when {
+            drawerLayout.isDrawerOpen(GravityCompat.START) -> drawerLayout.closeDrawer(GravityCompat.START)
+            drawerLayout.isDrawerOpen(GravityCompat.END) -> drawerLayout.closeDrawer(GravityCompat.END)
+            else -> super.onBackPressed()
         }
-        tabContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(6), dp(4), dp(6), dp(4))
-        }
-        tabScroll.addView(tabContainer)
+    }
 
-        searchReplaceBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#2D2D30"))
-            setPadding(dp(6), dp(4), dp(6), dp(4))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+    private fun refreshTermuxStatus() {
+        val hasTermux = isPackageInstalled("com.termux")
+        val hasX11 = isPackageInstalled("com.termux.x11")
+        tvTermuxStatus.text = if (hasTermux) {
+            "Termux: instalado\nTermux:X11: ${if (hasX11) "instalado" else "no instalado"}"
+        } else {
+            "Termux: no instalado\nInstálalo para habilitar compilación."
         }
-
-        etFind = EditText(this).apply {
-            hint = "Buscar"
-            setHintTextColor(Color.parseColor("#888888"))
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            maxLines = 1
-            inputType = InputType.TYPE_CLASS_TEXT
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        etReplace = EditText(this).apply {
-            hint = "Reemplazar"
-            setHintTextColor(Color.parseColor("#888888"))
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            maxLines = 1
-            inputType = InputType.TYPE_CLASS_TEXT
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-
-        fun miniBtn(label: String, onClick: () -> Unit) = Button(this).apply {
-            text = label
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#3E3E42"))
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34))
-            lp.setMargins(dp(3), 0, 0, 0)
-            layoutParams = lp
-            setPadding(dp(8), 0, dp(8), 0)
-            setOnClickListener { onClick() }
-        }
-
-        searchReplaceBar.addView(etFind)
-        searchReplaceBar.addView(etReplace)
-        searchReplaceBar.addView(miniBtn("Sig") {
-            val q = etFind.text.toString()
-            if (editorView.findNext(q) == -1) {
-                Toast.makeText(this, "Sin coincidencias", Toast.LENGTH_SHORT).show()
-            }
-        })
-        searchReplaceBar.addView(miniBtn("1") {
-            editorView.replaceCurrentMatch(etFind.text.toString(), etReplace.text.toString())
-            editorView.syncToNative()
-        })
-        searchReplaceBar.addView(miniBtn("Todo") {
-            val q = etFind.text.toString()
-            val count = editorView.replaceAllMatches(q, etReplace.text.toString())
-            editorView.syncToNative()
-            appendConsole("[REPLACE] Reemplazadas $count ocurrencias de '$q'")
-            Toast.makeText(this, "Reemplazadas: $count", Toast.LENGTH_SHORT).show()
-        })
-        searchReplaceBar.addView(miniBtn("✕") {
-            searchReplaceBar.visibility = View.GONE
-        })
-
-        parent.addView(tabScroll, index)
-        parent.addView(searchReplaceBar, index + 1)
+        btnInstallTermux.visibility = if (hasTermux) View.GONE else View.VISIBLE
     }
 
     private fun currentTab(): SessionTab? = sessionTabs.firstOrNull { it.key == activeTabKey }
@@ -317,15 +297,20 @@ class MainActivity : AppCompatActivity() {
                 text = label
                 textSize = 11f
                 isAllCaps = false
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
                 setTextColor(if (selected) Color.WHITE else Color.parseColor("#B5B5B5"))
                 setBackgroundColor(if (selected) Color.parseColor("#1E1E1E") else Color.parseColor("#2D2D2D"))
-                val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30))
-                lp.setMargins(0, 0, dp(4), 0)
+                val lp = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(34)
+                )
+                lp.setMargins(0, 0, 0, dp(4))
                 layoutParams = lp
                 setPadding(dp(10), 0, dp(10), 0)
                 setOnClickListener {
                     if (tab.key != activeTabKey) {
                         openOrSwitchTab(tab.key, tab.name, tab.file, tab.content)
+                        drawerLayout.closeDrawer(GravityCompat.START)
                     }
                 }
             }
@@ -378,8 +363,8 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showRenameSymbolDialog() {
-        val detected = editorView.getIdentifierAtCursor() ?: ""
+    private fun showRenameSymbolDialog(prefillOld: String? = null) {
+        val detected = prefillOld ?: editorView.getSelectedOrIdentifierAtCursor() ?: ""
         val inputOld = EditText(this).apply {
             hint = "Variable actual"
             setText(detected)
@@ -455,13 +440,6 @@ class MainActivity : AppCompatActivity() {
                 editorView.syncToNative()
             }
             "SNIPPETS" -> showSnippetsDialog()
-            "FIND" -> {
-                searchReplaceBar.visibility =
-                    if (searchReplaceBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                if (searchReplaceBar.visibility == View.VISIBLE) {
-                    etFind.requestFocus()
-                }
-            }
             "RENAME" -> showRenameSymbolDialog()
             "LEFT" -> editorView.moveCursorBy(-1)
             "RIGHT" -> editorView.moveCursorBy(1)
@@ -479,10 +457,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun setModifiedIndicator(modified: Boolean) {
         tvModifiedIndicator.visibility = if (modified) View.VISIBLE else View.INVISIBLE
-    }
-
-    private fun setConsoleVisible(visible: Boolean) {
-        consolePanel.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     private fun appendConsole(message: String) {
