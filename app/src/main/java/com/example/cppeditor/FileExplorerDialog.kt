@@ -2,95 +2,161 @@ package com.example.cppeditor
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
-import android.os.Bundle
-import android.view.LayoutInflater
-import android.view.View
+import android.view.Gravity
 import android.view.ViewGroup
-import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
+import android.widget.Button
+import android.widget.LinearLayout
 import androidx.documentfile.provider.DocumentFile
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 
 /**
- * Diálogo explorador de archivos basado en Storage Access Framework.
- * Lista archivos .cpp, .h, .hpp, .txt y CMakeLists.txt de un árbol de directorios.
+ * Explorador SAF basado en contenedor.
+ * - Persiste permisos de árbol (takePersistableUriPermission).
+ * - Renderiza el árbol de carpetas/archivos compatibles dentro de un LinearLayout.
+ * - Permite navegar a subcarpetas, subir al padre y abrir archivos.
  */
 class FileExplorerDialog(
     private val context: Context,
     private val onFileSelected: (DocumentFile, String) -> Unit
 ) {
-
     private var rootDocument: DocumentFile? = null
     private var currentDocument: DocumentFile? = null
-    private var dialog: AlertDialog? = null
+    private var container: LinearLayout? = null
 
-    private val allowedExtensions = listOf(".cpp", ".h", ".hpp", ".txt")
-    private val allowedNames = listOf("CMakeLists.txt")
-
-    fun show() {
-        val builder = AlertDialog.Builder(context)
-        builder.setTitle("Explorador de archivos")
-        builder.setNegativeButton("Cancelar", null)
-        dialog = builder.create()
-        dialog?.show()
+    fun attachTo(container: LinearLayout) {
+        this.container = container
+        render()
     }
 
     /**
-     * Debe llamarse desde onActivityResult con el Uri del árbol seleccionado.
+     * Llamar tras ACTION_OPEN_DOCUMENT_TREE con el URI resultante.
      */
     fun onDirectorySelected(treeUri: Uri) {
-        // Persistir permisos
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        context.contentResolver.takePersistableUriPermission(treeUri, flags)
-
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        try {
+            context.contentResolver.takePersistableUriPermission(treeUri, flags)
+        } catch (_: SecurityException) {
+            // Puede fallar si el proveedor no soporta permisos persistibles; continuamos igual.
+        }
         rootDocument = DocumentFile.fromTreeUri(context, treeUri)
         currentDocument = rootDocument
-        refreshList()
+        render()
     }
 
-    private fun refreshList() {
-        val doc = currentDocument ?: return
+    private fun render() {
+        val container = container ?: return
+        container.removeAllViews()
+        val doc = currentDocument ?: run {
+            val hint = Button(context).apply {
+                text = "Sin carpeta seleccionada"
+                isEnabled = false
+                textSize = 11f
+                isAllCaps = false
+                setTextColor(Color.parseColor("#666666"))
+                setBackgroundColor(Color.TRANSPARENT)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(34)
+                )
+            }
+            container.addView(hint)
+            return
+        }
+
+        // Botón "subir" si no estamos en la raíz
+        if (rootDocument != null && doc.uri != rootDocument?.uri) {
+            container.addView(makeButton("⬆ ..") {
+                currentDocument = doc.parentFile ?: rootDocument
+                render()
+            })
+        }
+
         val children = doc.listFiles().filter { file ->
             if (file.isDirectory) return@filter true
             val name = file.name ?: return@filter false
             allowedNames.contains(name) || allowedExtensions.any { name.endsWith(it) }
-        }.sortedWith(compareBy({ !it.isDirectory }, { it.name }))
+        }.sortedWith(
+            compareBy({ !it.isDirectory }, { it.name?.lowercase() ?: "" })
+        )
 
-        // Construir vista de lista simple
-        val recyclerView = RecyclerView(context).apply {
-            layoutManager = LinearLayoutManager(context)
-            adapter = FileListAdapter(children) { file ->
+        if (children.isEmpty()) {
+            val empty = Button(context).apply {
+                text = "(carpeta vacía o sin archivos compatibles)"
+                isEnabled = false
+                textSize = 10f
+                isAllCaps = false
+                setTextColor(Color.parseColor("#666666"))
+                setBackgroundColor(Color.TRANSPARENT)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(30)
+                )
+            }
+            container.addView(empty)
+            return
+        }
+
+        for (file in children) {
+            val prefix = if (file.isDirectory) "📁 " else "📄 "
+            val label = prefix + (file.name ?: "?")
+            container.addView(makeButton(label) {
                 if (file.isDirectory) {
                     currentDocument = file
-                    refreshList()
+                    render()
                 } else {
-                    val content = readFileContent(file)
+                    val content = readFileContent(context, file)
                     if (content != null) {
                         onFileSelected(file, content)
-                        dialog?.dismiss()
                     }
                 }
-            }
+            })
         }
-        dialog?.setView(recyclerView)
     }
 
-    private fun readFileContent(file: DocumentFile): String? {
-        return try {
-            context.contentResolver.openInputStream(file.uri)?.use { input ->
-                BufferedReader(InputStreamReader(input)).readText()
+    private fun makeButton(label: String, onClick: () -> Unit): Button {
+        return Button(context).apply {
+            text = label
+            textSize = 12f
+            isAllCaps = false
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            setTextColor(Color.parseColor("#D4D4D4"))
+            setBackgroundColor(Color.parseColor("#2D2D2D"))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(36)
+            ).apply {
+                setMargins(0, 0, 0, dp(2))
             }
-        } catch (e: Exception) {
-            null
+            setPadding(dp(10), 0, dp(10), 0)
+            setOnClickListener { onClick() }
         }
     }
+
+    private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
 
     companion object {
+        private val allowedExtensions = listOf(
+            ".cpp", ".cc", ".cxx", ".c++",
+            ".h", ".hpp", ".hh", ".hxx",
+            ".c", ".txt"
+        )
+        private val allowedNames = listOf("CMakeLists.txt")
+
+        fun readFileContent(context: Context, file: DocumentFile): String? {
+            return try {
+                context.contentResolver.openInputStream(file.uri)?.use { input ->
+                    BufferedReader(InputStreamReader(input)).readText()
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         fun writeFileContent(context: Context, file: DocumentFile, content: String): Boolean {
             return try {
                 context.contentResolver.openOutputStream(file.uri, "wt")?.use { output ->
@@ -99,34 +165,9 @@ class FileExplorerDialog(
                     }
                 }
                 true
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 false
             }
         }
-    }
-
-    private class FileListAdapter(
-        private val files: List<DocumentFile>,
-        private val onClick: (DocumentFile) -> Unit
-    ) : RecyclerView.Adapter<FileListAdapter.ViewHolder>() {
-
-        class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
-            val name: TextView = view.findViewById(android.R.id.text1)
-        }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val view = LayoutInflater.from(parent.context)
-                .inflate(android.R.layout.simple_list_item_1, parent, false)
-            return ViewHolder(view)
-        }
-
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            val file = files[position]
-            val prefix = if (file.isDirectory) "📁 " else "📄 "
-            holder.name.text = prefix + (file.name ?: "?")
-            holder.itemView.setOnClickListener { onClick(file) }
-        }
-
-        override fun getItemCount(): Int = files.size
     }
 }
