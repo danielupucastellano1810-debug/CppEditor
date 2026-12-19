@@ -5,14 +5,16 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
-import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
+import android.text.TextWatcher
 import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
 import android.view.Gravity
@@ -24,10 +26,13 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.GravityCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -82,6 +87,9 @@ class MainActivity : AppCompatActivity() {
         """^(.+?):(\d+)(?::(\d+))?:\s*(error|warning|fatal error|note)\s*:\s*(.+)$"""
     )
 
+    private val diagnosticLines = HashMap<Int, Int>()
+    private val diagnosticRank = HashMap<Int, Int>()
+
     private val openDirectoryLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -134,7 +142,6 @@ class MainActivity : AppCompatActivity() {
         tabContainer = findViewById(R.id.tabContainer)
         explorerContainer = findViewById(R.id.explorerContainer)
 
-        // Explorador adjuntado al cajón izquierdo
         fileExplorer = FileExplorerDialog(this) { file, content ->
             currentFile = file
             val key = file.uri.toString()
@@ -190,6 +197,8 @@ class MainActivity : AppCompatActivity() {
             QuickBarAdapter.QuickAction("MOVE_UP", "↑L"),
             QuickBarAdapter.QuickAction("MOVE_DOWN", "↓L"),
             QuickBarAdapter.QuickAction("SNIPPETS", "{ }"),
+            QuickBarAdapter.QuickAction("COMMENT", "//"),
+            QuickBarAdapter.QuickAction("FIND", "⌕"),
             QuickBarAdapter.QuickAction("GOTO_LINE", "⇥L"),
             QuickBarAdapter.QuickAction("QUICK_NAV", "⌘"),
             QuickBarAdapter.QuickAction("RENAME", "✎Var"),
@@ -205,13 +214,18 @@ class MainActivity : AppCompatActivity() {
         quickBar.adapter = QuickBarAdapter(actions) { action -> handleQuickAction(action) }
 
         btnOpen.setOnClickListener {
+            editorView.dismissAutocomplete()
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
             openDirectoryLauncher.launch(intent)
         }
 
-        btnSave.setOnClickListener { saveCurrentFile() }
+        btnSave.setOnClickListener {
+            editorView.dismissAutocomplete()
+            saveCurrentFile()
+        }
 
         val compileAction: () -> Unit = {
+            editorView.dismissAutocomplete()
             val hasTermux = isPackageInstalled("com.termux")
             val hasTermuxX11 = isPackageInstalled("com.termux.x11")
             val msg = if (hasTermux) {
@@ -229,6 +243,8 @@ class MainActivity : AppCompatActivity() {
 
         btnClearConsole.setOnClickListener {
             tvConsoleOutput.text = ""
+            diagnosticLines.clear()
+            diagnosticRank.clear()
             editorView.clearDiagnostics()
         }
 
@@ -245,11 +261,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnLeftDrawer.setOnClickListener {
+            editorView.dismissAutocomplete()
             if (drawerLayout.isDrawerOpen(GravityCompat.START)) drawerLayout.closeDrawer(GravityCompat.START)
             else drawerLayout.openDrawer(GravityCompat.START)
         }
 
         btnRightDrawer.setOnClickListener {
+            editorView.dismissAutocomplete()
             if (drawerLayout.isDrawerOpen(GravityCompat.END)) drawerLayout.closeDrawer(GravityCompat.END)
             else {
                 refreshTermuxStatus()
@@ -278,15 +296,38 @@ class MainActivity : AppCompatActivity() {
         }
 
         refreshTermuxStatus()
+
+        // IME insets: mantener cursor visible al abrir/cerrar teclado
+        var lastImeBottom = -1
+        ViewCompat.setOnApplyWindowInsetsListener(drawerLayout) { v, insets ->
+            val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            if (imeBottom != lastImeBottom) {
+                lastImeBottom = imeBottom
+                editorView.post { editorView.ensureCursorVisibleNow() }
+            }
+            ViewCompat.onApplyWindowInsets(v, insets)
+        }
+
+        // Back moderno con OnBackPressedDispatcher
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    drawerLayout.isDrawerOpen(GravityCompat.START) ->
+                        drawerLayout.closeDrawer(GravityCompat.START)
+                    drawerLayout.isDrawerOpen(GravityCompat.END) ->
+                        drawerLayout.closeDrawer(GravityCompat.END)
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        })
     }
 
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        when {
-            drawerLayout.isDrawerOpen(GravityCompat.START) -> drawerLayout.closeDrawer(GravityCompat.START)
-            drawerLayout.isDrawerOpen(GravityCompat.END) -> drawerLayout.closeDrawer(GravityCompat.END)
-            else -> super.onBackPressed()
-        }
+    override fun onDestroy() {
+        editorView.cleanup()
+        super.onDestroy()
     }
 
     private fun refreshTermuxStatus() {
@@ -303,6 +344,11 @@ class MainActivity : AppCompatActivity() {
     private fun currentTab(): SessionTab? = sessionTabs.firstOrNull { it.key == activeTabKey }
 
     private fun openOrSwitchTab(key: String, name: String, file: DocumentFile?, content: String) {
+        editorView.dismissAutocomplete()
+        diagnosticLines.clear()
+        diagnosticRank.clear()
+        editorView.clearDiagnostics()
+
         currentTab()?.content = editorView.text?.toString() ?: ""
 
         var tab = sessionTabs.firstOrNull { it.key == key }
@@ -519,6 +565,125 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun showFindReplaceDialog() {
+        editorView.dismissAutocomplete()
+
+        val inputFind = EditText(this).apply {
+            hint = "Buscar"
+            singleLine = true
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#888888"))
+        }
+        val inputReplace = EditText(this).apply {
+            hint = "Reemplazar"
+            singleLine = true
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#888888"))
+        }
+        val counter = TextView(this).apply {
+            text = "0/0"
+            setTextColor(Color.parseColor("#CCCCCC"))
+            textSize = 12f
+            gravity = Gravity.CENTER
+        }
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), 0)
+        }
+        box.addView(inputFind)
+        box.addView(inputReplace)
+        box.addView(counter)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        var matches: List<Int> = emptyList()
+        var currentIndex = -1
+
+        fun refreshMatches(selectFirst: Boolean) {
+            val q = inputFind.text.toString()
+            matches = editorView.findAllMatches(q)
+            if (matches.isEmpty()) {
+                currentIndex = -1
+                counter.text = "0/0"
+            } else {
+                if (selectFirst || currentIndex !in matches.indices) currentIndex = 0
+                counter.text = "${currentIndex + 1}/${matches.size}"
+                if (selectFirst) {
+                    val pos = matches[currentIndex]
+                    editorView.selectRange(pos, pos + q.length)
+                }
+            }
+        }
+
+        fun goTo(index: Int) {
+            if (matches.isEmpty()) return
+            currentIndex = ((index % matches.size) + matches.size) % matches.size
+            val q = inputFind.text.toString()
+            val pos = matches[currentIndex]
+            editorView.selectRange(pos, pos + q.length)
+            counter.text = "${currentIndex + 1}/${matches.size}"
+        }
+
+        fun makeBtn(label: String, onClick: () -> Unit) = Button(this).apply {
+            text = label
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#E0E0E0"))
+            setBackgroundColor(Color.parseColor("#3E3E42"))
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#3E3E42"))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)
+            ).apply { setMargins(dp(3), 0, 0, 0) }
+            setPadding(dp(10), 0, dp(10), 0)
+            setOnClickListener { onClick() }
+        }
+
+        btnRow.addView(makeBtn("Anterior") {
+            if (matches.isNotEmpty()) goTo(currentIndex - 1)
+        })
+        btnRow.addView(makeBtn("Siguiente") {
+            if (matches.isNotEmpty()) goTo(currentIndex + 1) else refreshMatches(true)
+        })
+        btnRow.addView(makeBtn("Reemplazar") {
+            val q = inputFind.text.toString()
+            val r = inputReplace.text.toString()
+            if (q.isNotEmpty()) {
+                editorView.replaceCurrentMatch(q, r)
+                refreshMatches(false)
+            }
+        })
+        btnRow.addView(makeBtn("Todo") {
+            val q = inputFind.text.toString()
+            val r = inputReplace.text.toString()
+            val count = editorView.replaceAllMatches(q, r)
+            appendConsole("[REPLACE] Reemplazadas $count ocurrencias de '$q'")
+            Toast.makeText(this, "Reemplazadas: $count", Toast.LENGTH_SHORT).show()
+            refreshMatches(false)
+        })
+
+        box.addView(btnRow)
+
+        inputFind.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                refreshMatches(true)
+            }
+        })
+
+        AlertDialog.Builder(this)
+            .setTitle("Buscar y reemplazar")
+            .setView(box)
+            .setNegativeButton("Cerrar", null)
+            .show()
+
+        inputFind.post { refreshMatches(true) }
+    }
+
     private fun handleQuickAction(action: QuickBarAdapter.QuickAction) {
         editorView.requestFocus()
         when (action.id) {
@@ -545,6 +710,11 @@ class MainActivity : AppCompatActivity() {
                 editorView.syncToNative()
             }
             "SNIPPETS" -> showSnippetsDialog()
+            "COMMENT" -> {
+                editorView.toggleCommentSelection()
+                editorView.syncToNative()
+            }
+            "FIND" -> showFindReplaceDialog()
             "GOTO_LINE" -> showGoToLineDialog()
             "QUICK_NAV" -> showQuickNavigateDialog()
             "RENAME" -> showRenameSymbolDialog()
@@ -577,23 +747,41 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun severityRank(severity: String): Int = when (severity) {
+        "error", "fatal error" -> 3
+        "warning" -> 2
+        else -> 1
+    }
+
+    private fun colorForSeverity(severity: String): Int = when (severity) {
+        "error", "fatal error" -> Color.parseColor("#F14C4C")
+        "warning" -> Color.parseColor("#CCA700")
+        else -> Color.parseColor("#4FC1FF")
+    }
+
+    private fun addDiagnosticLine(line: Int, severity: String, color: Int) {
+        val rank = severityRank(severity)
+        val existing = diagnosticRank[line] ?: 0
+        if (rank >= existing) {
+            diagnosticRank[line] = rank
+            diagnosticLines[line] = color
+        }
+    }
+
     private fun appendConsole(message: String) {
         val timestamp = timeFormat.format(Date())
         val lines = message.split('\n')
         for (rawLine in lines) {
             val diag = parseDiagnostic(rawLine)
             if (diag != null) {
+                val color = colorForSeverity(diag.severity)
+                addDiagnosticLine(diag.line, diag.severity, color)
+
                 val displayLine = "[$timestamp] $rawLine\n"
-                val color = when (diag.severity) {
-                    "error", "fatal error" -> Color.parseColor("#F14C4C")
-                    "warning" -> Color.parseColor("#CCA700")
-                    else -> Color.parseColor("#4FC1FF")
-                }
                 val sb = SpannableStringBuilder(displayLine)
                 val span = object : ClickableSpan() {
                     override fun onClick(widget: View) {
                         editorView.goToLine(diag.line, diag.column)
-                        editorView.markDiagnostics(mapOf(diag.line to color))
                         drawerLayout.closeDrawer(GravityCompat.END)
                     }
 
@@ -607,6 +795,9 @@ class MainActivity : AppCompatActivity() {
             } else {
                 tvConsoleOutput.append("[$timestamp] $rawLine\n")
             }
+        }
+        if (diagnosticLines.isNotEmpty()) {
+            editorView.markDiagnostics(diagnosticLines)
         }
         consoleScroll.post { consoleScroll.fullScroll(View.FOCUS_DOWN) }
     }
