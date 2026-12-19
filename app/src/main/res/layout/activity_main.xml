@@ -21,18 +21,15 @@
             android:paddingStart="4dp"
             android:paddingEnd="4dp">
 
-            <Button
+            <ImageButton
                 android:id="@+id/btnLeftDrawer"
-                style="?android:attr/borderlessButtonStyle"
                 android:layout_width="38dp"
                 android:layout_height="match_parent"
-                android:minWidth="0dp"
-                android:paddingStart="0dp"
-                android:paddingEnd="0dp"
-                android:focusable="false"
-                android:text="☰"
-                android:textColor="@color/text_primary"
-                android:textSize="18sp" />
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_menu"
+                android:scaleType="centerInside"
+                android:contentDescription="Menú"
+                android:focusable="false" />
 
             <LinearLayout
                 android:id="@+id/activeTabContainer"
@@ -56,15 +53,14 @@
                     android:textColor="@color/text_primary"
                     android:textSize="12sp" />
 
-                <TextView
+                <ImageView
                     android:id="@+id/tvModifiedIndicator"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    android:layout_width="10dp"
+                    android:layout_height="10dp"
                     android:layout_marginStart="6dp"
-                    android:text="●"
-                    android:textColor="@color/accent_cyan"
-                    android:textSize="12sp"
-                    android:visibility="invisible" />
+                    android:src="@drawable/ic_dot"
+                    android:visibility="invisible"
+                    android:contentDescription="@null" />
             </LinearLayout>
 
             <Button
@@ -93,18 +89,15 @@
                 android:textColor="@color/accent_cyan"
                 android:textSize="11sp" />
 
-            <Button
+            <ImageButton
                 android:id="@+id/btnRightDrawer"
-                style="?android:attr/borderlessButtonStyle"
                 android:layout_width="38dp"
                 android:layout_height="match_parent"
-                android:minWidth="0dp"
-                android:paddingStart="0dp"
-                android:paddingEnd="0dp"
-                android:focusable="false"
-                android:text="⋮"
-                android:textColor="@color/text_primary"
-                android:textSize="18sp" />
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_more"
+                android:scaleType="centerInside"
+                android:contentDescription="Más"
+                android:focusable="false" />
         </LinearLayout>
 
         <View
@@ -137,7 +130,6 @@
             android:focusableInTouchMode="false" />
     </LinearLayout>
 
-    <!-- Cajón izquierdo -->
     <LinearLayout
         android:id="@+id/leftDrawer"
         android:layout_width="320dp"
@@ -219,7 +211,6 @@
         </ScrollView>
     </LinearLayout>
 
-    <!-- Cajón derecho -->
     <LinearLayout
         android:id="@+id/rightDrawer"
         android:layout_width="320dp"
@@ -330,24 +321,17 @@
                     android:textColor="@color/text_primary"
                     android:textSize="10sp" />
 
-                <androidx.appcompat.widget.AppCompatButton
+                <ImageButton
                     android:id="@+id/btnRetryLast"
-                    android:layout_width="wrap_content"
+                    android:layout_width="34dp"
                     android:layout_height="28dp"
                     android:layout_marginStart="6dp"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
                     android:background="@drawable/bg_chip"
-                    android:textAllCaps="false"
-                    android:singleLine="true"
-                    android:includeFontPadding="false"
-                    android:gravity="center"
-                    android:focusable="false"
-                    android:text="↻"
-                    android:textColor="@color/text_primary"
-                    android:textSize="12sp" />
+                    android:src="@drawable/ic_retry"
+                    android:scaleType="centerInside"
+                    android:padding="5dp"
+                    android:contentDescription="Reintentar"
+                    android:focusable="false" />
             </LinearLayout>
 
             <ScrollView
