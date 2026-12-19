@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -186,7 +187,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun attachSessionTabsAndToolsBar() {
-        // Seguro solo cuando el padre es LinearLayout vertical con editorView como hijo directo
         val parent = editorView.parent as? LinearLayout ?: return
         if (parent.orientation != LinearLayout.VERTICAL) return
         val index = parent.indexOfChild(editorView)
@@ -223,7 +223,8 @@ class MainActivity : AppCompatActivity() {
             setHintTextColor(Color.parseColor("#888888"))
             setTextColor(Color.WHITE)
             textSize = 12f
-            singleLine = true
+            maxLines = 1
+            inputType = InputType.TYPE_CLASS_TEXT
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         etReplace = EditText(this).apply {
@@ -231,7 +232,8 @@ class MainActivity : AppCompatActivity() {
             setHintTextColor(Color.parseColor("#888888"))
             setTextColor(Color.WHITE)
             textSize = 12f
-            singleLine = true
+            maxLines = 1
+            inputType = InputType.TYPE_CLASS_TEXT
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
@@ -296,7 +298,6 @@ class MainActivity : AppCompatActivity() {
         activeTabKey = tab.key
         currentFile = tab.file
 
-        // setTextSilently evita que onDocumentModified marque la pestaña como modificada
         editorView.setTextSilently(tab.content)
         editorView.resetUndoHistory()
         editorView.syncToNative()
