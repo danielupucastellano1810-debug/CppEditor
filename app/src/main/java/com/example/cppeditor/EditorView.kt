@@ -41,6 +41,7 @@ class EditorView @JvmOverloads constructor(
     private var lastInsertedChar: Char? = null
     private var currentTextSizeSp = 14f
     private var isTyping = false
+    private var editorInitialized = false
 
     private val historyManager = EditorHistoryManager()
 
@@ -225,6 +226,7 @@ class EditorView @JvmOverloads constructor(
 
         autocomplete = EditorAutocomplete(this)
         isSaveEnabled = false
+        editorInitialized = true
     }
 
     private fun handleAutoIndentAndPairs(s: Editable) {
@@ -339,7 +341,7 @@ class EditorView @JvmOverloads constructor(
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
-        if (!suppressWatcher && !isTyping) {
+        if (editorInitialized && !suppressWatcher && !isTyping) {
             historyManager.breakBlock()
             autocomplete?.dismiss()
         }
