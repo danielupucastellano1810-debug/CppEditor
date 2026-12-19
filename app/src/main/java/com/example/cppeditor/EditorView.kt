@@ -1,5 +1,7 @@
 package com.example.cppeditor
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -15,7 +17,10 @@ import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.util.AttributeSet
 import android.util.TypedValue
+import android.view.ActionMode
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
 import androidx.appcompat.widget.AppCompatEditText
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -28,10 +33,13 @@ class EditorView @JvmOverloads constructor(
 ) : AppCompatEditText(context, attrs, defStyleAttr) {
 
     var onDocumentModified: (() -> Unit)? = null
+    var onRequestRenameSymbol: ((String) -> Unit)? = null
 
     private var suppressWatcher = false
     private var lastKnownTextLength = 0
     private var lastInsertedChar: Char? = null
+
+    private var currentTextSizeSp = 14f
 
     private data class HistoryState(val text: String, val selection: Int)
     private val undoStack = ArrayList<HistoryState>()
@@ -99,15 +107,19 @@ class EditorView @JvmOverloads constructor(
     private var highlightGeneration = 0
     private var highlightRunnable: Runnable? = null
 
+    private val clipboard: ClipboardManager
+        get() = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+
     init {
         setBackgroundColor(editorBgColor)
         setTextColor(Color.parseColor("#D4D4D4"))
         setHintTextColor(Color.parseColor("#666666"))
         highlightColor = Color.parseColor("#264F78")
         typeface = Typeface.MONOSPACE
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, currentTextSizeSp)
         isVerticalScrollBarEnabled = true
         isHorizontalScrollBarEnabled = true
+        isLongClickable = true
 
         inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -158,8 +170,47 @@ class EditorView @JvmOverloads constructor(
                 lastKnownTextLength = s.length
                 onDocumentModified?.invoke()
                 scheduleSyntaxHighlight()
-                post { updateGutterWidth() }
+                post {
+                    updateGutterWidth()
+                    ensureCursorVisible()
+                }
             }
+        })
+
+        setCustomSelectionActionModeCallback(object : ActionMode.Callback {
+            override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+                menu?.clear()
+                menu?.add(0, ACTION_RENAME, 0, "Renombrar variable")
+                menu?.add(0, ACTION_COPY, 1, "Copiar")
+                menu?.add(0, ACTION_PASTE, 2, "Pegar")
+                return true
+            }
+
+            override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean = true
+
+            override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean {
+                when (item?.itemId) {
+                    ACTION_RENAME -> {
+                        val old = getSelectedOrIdentifierAtCursor() ?: ""
+                        onRequestRenameSymbol?.invoke(old)
+                        mode?.finish()
+                        return true
+                    }
+                    ACTION_COPY -> {
+                        copySelectionOrIdentifier()
+                        mode?.finish()
+                        return true
+                    }
+                    ACTION_PASTE -> {
+                        pasteFromClipboard()
+                        mode?.finish()
+                        return true
+                    }
+                }
+                return false
+            }
+
+            override fun onDestroyActionMode(mode: ActionMode?) {}
         })
 
         isSaveEnabled = false
@@ -273,6 +324,22 @@ class EditorView @JvmOverloads constructor(
         return super.onKeyDown(keyCode, event)
     }
 
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        post { ensureCursorVisible() }
+    }
+
+    override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
+        super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
+        postInvalidateOnAnimation()
+    }
+
+    private fun ensureCursorVisible() {
+        val pos = selectionEnd.coerceIn(0, text?.length ?: 0)
+        bringPointIntoView(pos)
+        postInvalidateOnAnimation()
+    }
+
     fun syncToNative() {
         text?.toString()?.let { NativeBridge.setText(it) }
     }
@@ -288,12 +355,12 @@ class EditorView @JvmOverloads constructor(
             suppressWatcher = false
         }
         resetUndoHistory()
+        post {
+            updateGutterWidth()
+            ensureCursorVisible()
+        }
     }
 
-    /**
-     * Sustituye el contenido sin disparar onDocumentModified ni empujar undo.
-     * Útil al cambiar de pestaña o cargar un archivo para no marcar como modificado.
-     */
     fun setTextSilently(content: String) {
         suppressWatcher = true
         try {
@@ -306,7 +373,10 @@ class EditorView @JvmOverloads constructor(
             suppressWatcher = false
         }
         scheduleSyntaxHighlight()
-        post { updateGutterWidth() }
+        post {
+            updateGutterWidth()
+            ensureCursorVisible()
+        }
     }
 
     fun resetUndoHistory() {
@@ -365,7 +435,10 @@ class EditorView @JvmOverloads constructor(
         }
         onDocumentModified?.invoke()
         scheduleSyntaxHighlight()
-        post { updateGutterWidth() }
+        post {
+            updateGutterWidth()
+            ensureCursorVisible()
+        }
     }
 
     private fun applyAtomicEdit(newText: String, newSelection: Int) {
@@ -389,7 +462,10 @@ class EditorView @JvmOverloads constructor(
         }
         onDocumentModified?.invoke()
         scheduleSyntaxHighlight()
-        post { updateGutterWidth() }
+        post {
+            updateGutterWidth()
+            ensureCursorVisible()
+        }
     }
 
     fun insertIndentTab() {
@@ -572,6 +648,17 @@ class EditorView @JvmOverloads constructor(
         return candidate
     }
 
+    fun getSelectedOrIdentifierAtCursor(): String? {
+        val content = text?.toString() ?: return null
+        val s = selectionStart.coerceIn(0, content.length)
+        val e = selectionEnd.coerceIn(0, content.length)
+        if (e > s) {
+            val sel = content.substring(s, e).trim()
+            if (isValidIdentifier(sel) && sel !in cppKeywords) return sel
+        }
+        return getIdentifierAtCursor()
+    }
+
     fun renameSymbol(oldName: String, newName: String): Int {
         val oldTrim = oldName.trim()
         val newTrim = newName.trim()
@@ -644,6 +731,46 @@ class EditorView @JvmOverloads constructor(
         }
         return replacements
     }
+
+    private fun copySelectionOrIdentifier() {
+        val content = text?.toString() ?: return
+        val s = selectionStart.coerceIn(0, content.length)
+        val e = selectionEnd.coerceIn(0, content.length)
+        val toCopy = if (e > s) {
+            content.substring(s, e)
+        } else {
+            getSelectedOrIdentifierAtCursor() ?: return
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("CppEditor", toCopy))
+    }
+
+    private fun pasteFromClipboard() {
+        val clip = clipboard.primaryClip ?: return
+        if (clip.itemCount == 0) return
+        val pasteText = clip.getItemAt(0).coerceToText(context)?.toString() ?: return
+        val editable = text ?: return
+        val start = selectionStart.coerceIn(0, editable.length)
+        val end = selectionEnd.coerceIn(start, editable.length)
+        editable.replace(start, end, pasteText)
+        setSelection((start + pasteText.length).coerceIn(0, editable.length))
+        onDocumentModified?.invoke()
+        scheduleSyntaxHighlight()
+        post {
+            updateGutterWidth()
+            ensureCursorVisible()
+        }
+    }
+
+    fun adjustFontSize(deltaSp: Float) {
+        currentTextSizeSp = (currentTextSizeSp + deltaSp).coerceIn(10f, 24f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, currentTextSizeSp)
+        updateMetrics()
+        updateGutterWidth()
+        requestLayout()
+        invalidate()
+    }
+
+    fun getFontSizeSp(): Float = currentTextSizeSp
 
     private fun isIdentStart(c: Char): Boolean = c.isLetter() || c == '_'
     private fun isIdentPart(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
@@ -742,6 +869,7 @@ class EditorView @JvmOverloads constructor(
         super.onSizeChanged(w, h, oldw, oldh)
         updateMetrics()
         updateGutterWidth()
+        post { ensureCursorVisible() }
     }
 
     private fun getLineIndentLevel(layout: android.text.Layout, text: CharSequence, line: Int): Int {
@@ -779,10 +907,12 @@ class EditorView @JvmOverloads constructor(
         val cursorOffset = selectionStart.coerceIn(0, contentText.length)
         val cursorLine = layout.getLineForOffset(cursorOffset)
 
-        val topLayoutY = scrollYPos - padTop
-        val bottomLayoutY = scrollYPos + height - padTop
-        val firstVisible = layout.getLineForVertical(max(0, topLayoutY))
-        val lastVisible = layout.getLineForVertical(min(layout.height, bottomLayoutY))
+        val layoutHeight = layout.height
+        val topY = (scrollYPos - padTop).coerceAtLeast(0)
+        val bottomY = (scrollYPos + height - padTop).coerceAtMost(layoutHeight)
+        val lineCount = layout.lineCount
+        val firstVisible = layout.getLineForVertical(topY).coerceIn(0, max(0, lineCount - 1))
+        val lastVisible = layout.getLineForVertical(bottomY).coerceIn(firstVisible, max(0, lineCount - 1))
 
         val activeLineTop = padTop + layout.getLineTop(cursorLine) - scrollYPos
         val activeLineBottom = padTop + layout.getLineBottom(cursorLine) - scrollYPos
@@ -804,8 +934,7 @@ class EditorView @JvmOverloads constructor(
             while (blockStart > 0 && getLineIndentLevel(layout, contentText, blockStart - 1) >= targetIndent) {
                 blockStart--
             }
-            val totalLines = layout.lineCount
-            while (blockEnd + 1 < totalLines &&
+            while (blockEnd + 1 < lineCount &&
                 getLineIndentLevel(layout, contentText, blockEnd + 1) >= targetIndent
             ) {
                 blockEnd++
@@ -859,7 +988,7 @@ class EditorView @JvmOverloads constructor(
         )
 
         for (line in firstVisible..lastVisible) {
-            if (line < 0 || line >= layout.lineCount) continue
+            if (line < 0 || line >= lineCount) continue
             val baseline = (padTop + layout.getLineBaseline(line) - scrollYPos).toFloat()
             val numberStr = (line + 1).toString()
             val numberPaint = if (line == cursorLine) activeLineNumberPaint else lineNumberPaint
@@ -875,4 +1004,10 @@ class EditorView @JvmOverloads constructor(
         sp,
         resources.displayMetrics
     )
+
+    companion object {
+        private const val ACTION_RENAME = 1001
+        private const val ACTION_COPY = 1002
+        private const val ACTION_PASTE = 1003
+    }
 }
