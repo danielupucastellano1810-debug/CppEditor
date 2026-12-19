@@ -20,6 +20,7 @@ import android.text.style.ClickableSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -123,7 +124,7 @@ class MainActivity : AppCompatActivity() {
         tvActiveFile = findViewById(R.id.tvActiveFile)
         tvModifiedIndicator = findViewById(R.id.tvModifiedIndicator)
         tvModifiedIndicator.text = "●"
-        tvModifiedIndicator.setTextColor(Color.parseColor("#E5C07B"))
+        tvModifiedIndicator.setTextColor(Color.parseColor("#4FC1FF"))
 
         tvConsoleOutput = findViewById(R.id.tvConsoleOutput)
         consoleScroll = findViewById(R.id.consoleScroll)
@@ -297,7 +298,6 @@ class MainActivity : AppCompatActivity() {
 
         refreshTermuxStatus()
 
-        // IME insets: mantener cursor visible al abrir/cerrar teclado
         var lastImeBottom = -1
         ViewCompat.setOnApplyWindowInsetsListener(drawerLayout) { v, insets ->
             val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
@@ -308,7 +308,6 @@ class MainActivity : AppCompatActivity() {
             ViewCompat.onApplyWindowInsets(v, insets)
         }
 
-        // Back moderno con OnBackPressedDispatcher
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
@@ -323,6 +322,32 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+
+        // Animación de entrada post-carga
+        setupEntranceAnimation()
+    }
+
+    private fun setupEntranceAnimation() {
+        val topBarView = findViewById<View>(R.id.topBar) ?: return
+        val quickBarView = findViewById<View>(R.id.quickBar) ?: return
+        val views = listOf(topBarView, editorView, quickBarView)
+        val offsetY = dp(12).toFloat()
+        for (v in views) {
+            v.alpha = 0f
+            v.translationY = offsetY
+        }
+        drawerLayout.post {
+            val duration = 240L
+            val interpolator = DecelerateInterpolator()
+            for (v in views) {
+                v.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(duration)
+                    .setInterpolator(interpolator)
+                    .start()
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -384,8 +409,8 @@ class MainActivity : AppCompatActivity() {
                 textSize = 11f
                 isAllCaps = false
                 gravity = Gravity.CENTER_VERTICAL or Gravity.START
-                setTextColor(if (selected) Color.WHITE else Color.parseColor("#B5B5B5"))
-                setBackgroundColor(if (selected) Color.parseColor("#1E1E1E") else Color.parseColor("#2D2D2D"))
+                setTextColor(if (selected) Color.parseColor("#E6E6E6") else Color.parseColor("#B5B5B5"))
+                setBackgroundColor(if (selected) Color.parseColor("#2C313A") else Color.parseColor("#23272E"))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(34)
                 ).apply { setMargins(0, 0, 0, dp(4)) }
@@ -401,10 +426,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Si el nombre no tiene extensión, añade ".cpp". Respeta extensiones explícitas
+     * (.h, .hpp, .c, .cc, .cxx, .txt, etc.).
+     */
+    private fun ensureCppExtension(name: String): String {
+        val trimmed = name.trim().ifEmpty { "main.cpp" }
+        val lastDot = trimmed.lastIndexOf('.')
+        val lastSep = trimmed.lastIndexOfAny(charArrayOf('/', '\\'))
+        val hasExtension = lastDot > lastSep && lastDot < trimmed.length - 1
+        return if (hasExtension) trimmed else "$trimmed.cpp"
+    }
+
     private fun saveCurrentFile() {
         val file = currentFile
         if (file == null) {
-            val suggestedName = currentTab()?.name ?: "main.cpp"
+            val suggestedName = ensureCppExtension(currentTab()?.name ?: "main.cpp")
             createDocumentLauncher.launch(suggestedName)
             return
         }
@@ -570,19 +607,19 @@ class MainActivity : AppCompatActivity() {
 
         val inputFind = EditText(this).apply {
             hint = "Buscar"
-            setSingleLine(true)
-            setTextColor(Color.WHITE)
+            singleLine = true
+            setTextColor(Color.parseColor("#E6E6E6"))
             setHintTextColor(Color.parseColor("#888888"))
         }
         val inputReplace = EditText(this).apply {
             hint = "Reemplazar"
-            setSingleLine(true)
-            setTextColor(Color.WHITE)
+            singleLine = true
+            setTextColor(Color.parseColor("#E6E6E6"))
             setHintTextColor(Color.parseColor("#888888"))
         }
         val counter = TextView(this).apply {
             text = "0/0"
-            setTextColor(Color.parseColor("#CCCCCC"))
+            setTextColor(Color.parseColor("#B5B5B5"))
             textSize = 12f
             gravity = Gravity.CENTER
         }
@@ -628,19 +665,19 @@ class MainActivity : AppCompatActivity() {
             counter.text = "${currentIndex + 1}/${matches.size}"
         }
 
-        fun makeBtn(label: String, onClick: () -> Unit) = Button(this).apply {
-            text = label
-            textSize = 11f
-            isAllCaps = false
-            setTextColor(Color.parseColor("#E0E0E0"))
-            setBackgroundColor(Color.parseColor("#3E3E42"))
-            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#3E3E42"))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)
-            ).apply { setMargins(dp(3), 0, 0, 0) }
-            setPadding(dp(10), 0, dp(10), 0)
-            setOnClickListener { onClick() }
-        }
+        fun makeBtn(label: String, onClick: () -> Unit) =
+            androidx.appcompat.widget.AppCompatButton(this).apply {
+                text = label
+                textSize = 11f
+                isAllCaps = false
+                setTextColor(Color.parseColor("#E6E6E6"))
+                setBackgroundResource(R.drawable.bg_chip)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)
+                ).apply { setMargins(dp(3), 0, 0, 0) }
+                setPadding(dp(10), 0, dp(10), 0)
+                setOnClickListener { onClick() }
+            }
 
         btnRow.addView(makeBtn("Anterior") {
             if (matches.isNotEmpty()) goTo(currentIndex - 1)
