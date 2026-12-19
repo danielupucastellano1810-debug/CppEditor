@@ -1,5 +1,6 @@
 package com.example.cppeditor
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -22,11 +23,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var fileExplorer: FileExplorerDialog
     private var currentFile: DocumentFile? = null
 
-    // Barra superior
     private lateinit var tvActiveFile: TextView
     private lateinit var tvModifiedIndicator: TextView
 
-    // Panel de consola
     private lateinit var consolePanel: LinearLayout
     private lateinit var tvConsoleOutput: TextView
     private lateinit var consoleScroll: ScrollView
@@ -65,9 +64,12 @@ class MainActivity : AppCompatActivity() {
 
         // Texto inicial por defecto
         if (editorView.text.isNullOrEmpty()) {
-            editorView.setText("#include <iostream>\n\nint main() {\n    std::cout << \"Hello CppEditor\" << std::endl;\n    return 0;\n}\n")
-            editorView.syncToNative()
+            editorView.setText(
+                "#include <iostream>\n\nint main() {\n    std::cout << \"Hello CppEditor\" << std::endl;\n    return 0;\n}\n"
+            )
         }
+        editorView.resetUndoHistory()
+        editorView.syncToNative()
         updateActiveTabName("main.cpp")
         setModifiedIndicator(false)
 
@@ -95,10 +97,11 @@ class MainActivity : AppCompatActivity() {
             handleQuickAction(action)
         }
 
-        // Explorador de archivos (contrato original intacto)
+        // Explorador de archivos
         fileExplorer = FileExplorerDialog(this) { file, content ->
             currentFile = file
             editorView.setText(content)
+            editorView.resetUndoHistory()
             editorView.syncToNative()
             updateActiveTabName(file.name ?: "main.cpp")
             setModifiedIndicator(false)
@@ -108,7 +111,7 @@ class MainActivity : AppCompatActivity() {
 
         // Botón Abrir carpeta
         btnOpen.setOnClickListener {
-            val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT_TREE)
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
             openDirectoryLauncher.launch(intent)
         }
 
@@ -136,7 +139,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Botón Compilar (conserva verificación de Termux y escribe en consola)
+        // Botón Compilar
         btnCompile.setOnClickListener {
             val hasTermux = isPackageInstalled("com.termux")
             val hasTermuxX11 = isPackageInstalled("com.termux.x11")
