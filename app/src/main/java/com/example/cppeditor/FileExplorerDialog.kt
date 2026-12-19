@@ -1,13 +1,17 @@
 package com.example.cppeditor
 
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.text.InputType
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.documentfile.provider.DocumentFile
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -15,9 +19,9 @@ import java.io.OutputStreamWriter
 
 /**
  * Explorador SAF basado en contenedor.
- * - Persiste permisos de árbol (takePersistableUriPermission).
- * - Renderiza el árbol de carpetas/archivos compatibles dentro de un LinearLayout.
- * - Permite navegar a subcarpetas, subir al padre y abrir archivos.
+ * - Persiste permisos de árbol.
+ * - Renderiza árbol de carpetas/archivos compatibles.
+ * - "Nuevo archivo" con extensión .cpp por defecto si no se indica extensión.
  */
 class FileExplorerDialog(
     private val context: Context,
@@ -32,16 +36,12 @@ class FileExplorerDialog(
         render()
     }
 
-    /**
-     * Llamar tras ACTION_OPEN_DOCUMENT_TREE con el URI resultante.
-     */
     fun onDirectorySelected(treeUri: Uri) {
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
                 Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         try {
             context.contentResolver.takePersistableUriPermission(treeUri, flags)
         } catch (_: SecurityException) {
-            // Puede fallar si el proveedor no soporta permisos persistibles; continuamos igual.
         }
         rootDocument = DocumentFile.fromTreeUri(context, treeUri)
         currentDocument = rootDocument
@@ -68,7 +68,6 @@ class FileExplorerDialog(
             return
         }
 
-        // Botón "subir" si no estamos en la raíz
         if (rootDocument != null && doc.uri != rootDocument?.uri) {
             container.addView(makeButton("⬆ ..") {
                 currentDocument = doc.parentFile ?: rootDocument
@@ -76,10 +75,16 @@ class FileExplorerDialog(
             })
         }
 
+        if (doc.isDirectory) {
+            container.addView(makeButton("➕ Nuevo archivo") {
+                showNewFileDialog(doc)
+            })
+        }
+
         val children = doc.listFiles().filter { file ->
             if (file.isDirectory) return@filter true
             val name = file.name ?: return@filter false
-            allowedNames.contains(name) || allowedExtensions.any { name.endsWith(it) }
+            allowedNames.contains(name) || allowedExtensions.any { name.endsWith(it, ignoreCase = true) }
         }.sortedWith(
             compareBy({ !it.isDirectory }, { it.name?.lowercase() ?: "" })
         )
@@ -118,14 +123,56 @@ class FileExplorerDialog(
         }
     }
 
+    private fun showNewFileDialog(parent: DocumentFile) {
+        val input = EditText(context).apply {
+            hint = "nombre.cpp"
+            setText("nuevo.cpp")
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+        AlertDialog.Builder(context)
+            .setTitle("Nuevo archivo")
+            .setMessage("Si no indicas extensión, se creará como .cpp")
+            .setView(input)
+            .setPositiveButton("Crear") { _, _ ->
+                val rawName = input.text.toString().trim()
+                val finalName = normalizeFileName(rawName)
+                createNewFile(parent, finalName)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun createNewFile(parent: DocumentFile, name: String) {
+        try {
+            val newFile = parent.createFile("text/x-c++src", name)
+                ?: parent.createFile("text/plain", name)
+            if (newFile != null) {
+                onFileSelected(newFile, "")
+            } else {
+                Toast.makeText(context, "No se pudo crear el archivo", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+        render()
+    }
+
+    private fun normalizeFileName(rawName: String): String {
+        val trimmed = rawName.trim().ifEmpty { "nuevo.cpp" }
+        val lastDot = trimmed.lastIndexOf('.')
+        val lastSep = trimmed.lastIndexOfAny(charArrayOf('/', '\\'))
+        val hasExtension = lastDot > lastSep && lastDot < trimmed.length - 1
+        return if (hasExtension) trimmed else "$trimmed.cpp"
+    }
+
     private fun makeButton(label: String, onClick: () -> Unit): Button {
         return Button(context).apply {
             text = label
             textSize = 12f
             isAllCaps = false
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            setTextColor(Color.parseColor("#D4D4D4"))
-            setBackgroundColor(Color.parseColor("#2D2D2D"))
+            setTextColor(Color.parseColor("#E6E6E6"))
+            setBackgroundResource(R.drawable.bg_button)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(36)
