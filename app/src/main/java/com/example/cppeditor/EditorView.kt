@@ -21,14 +21,6 @@ import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
 
-/**
- * Editor de código oscuro estilo VS Code:
- * - Gutter izquierdo con números de línea fijo al hacer scroll horizontal.
- * - Resaltado de sintaxis C++ con debounce y cálculo fuera del hilo de UI.
- * - Guías de indentación (cada 4 espacios/tab) con resaltado sutil del bloque activo.
- * - Auto-indentación al pulsar Enter y auto-cierre básico de {, (, [, ", '.
- * - Historial ligero de Undo/Redo por snapshots.
- */
 class EditorView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -41,7 +33,6 @@ class EditorView @JvmOverloads constructor(
     private var lastKnownTextLength = 0
     private var lastInsertedChar: Char? = null
 
-    // Historial Undo/Redo
     private data class HistoryState(val text: String, val selection: Int)
     private val undoStack = ArrayList<HistoryState>()
     private val redoStack = ArrayList<HistoryState>()
@@ -50,13 +41,13 @@ class EditorView @JvmOverloads constructor(
     private var selectionBeforeChange: Int = 0
     private val maxHistorySize = 100
 
-    // Colores VS Code Dark+
     private val editorBgColor = Color.parseColor("#1E1E1E")
-    private val activeLineColor = Color.parseColor("#252526")
+    private val activeLineColor = Color.parseColor("#2A2D2E")
+    private val activeLineAccentColor = Color.parseColor("#007ACC")
     private val gutterBgColor = Color.parseColor("#1E1E1E")
-    private val gutterBorderColor = Color.parseColor("#2D2D2D")
+    private val gutterBorderColor = Color.parseColor("#333333")
     private val guideColor = Color.parseColor("#2E2E2E")
-    private val activeGuideColor = Color.parseColor("#4D4D4D")
+    private val activeGuideColor = Color.parseColor("#555555")
 
     private val lineNumberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#858585")
@@ -66,7 +57,7 @@ class EditorView @JvmOverloads constructor(
     }
 
     private val activeLineNumberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#C6C6C6")
+        color = Color.parseColor("#E6E6E6")
         textSize = spToPx(12f)
         typeface = Typeface.MONOSPACE
         textAlign = Paint.Align.RIGHT
@@ -87,8 +78,20 @@ class EditorView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
 
+    private val activeLineAccentPaint = Paint().apply {
+        color = activeLineAccentColor
+        style = Paint.Style.FILL
+    }
+
     private val lineNumberRect = Rect()
-    private var lineNumberWidth: Int = dpToPx(40f).toInt()
+    private val gutterLeftMarginPx: Int
+        get() = dpToPx(10f).toInt()
+    private val gutterRightGapPx: Int
+        get() = dpToPx(10f).toInt()
+    private val textAfterGutterGapPx: Int
+        get() = dpToPx(6f).toInt()
+
+    private var lineNumberWidth: Int = dpToPx(56f).toInt()
     private var spaceWidth = 10f
 
     private val highlightHandler = Handler(Looper.getMainLooper())
@@ -167,7 +170,6 @@ class EditorView @JvmOverloads constructor(
         if (cursor <= 0) return
         val inserted = s[cursor - 1]
 
-        // 1) Auto-indentación al pulsar Enter
         if (inserted == '\n') {
             val searchStart = cursor - 2
             val prevLineStart = if (searchStart >= 0) s.lastIndexOf('\n', searchStart) + 1 else 0
@@ -203,7 +205,6 @@ class EditorView @JvmOverloads constructor(
             return
         }
 
-        // 2) Auto-cierre de pares
         val closing = when (inserted) {
             '{' -> '}'
             '(' -> ')'
@@ -234,7 +235,6 @@ class EditorView @JvmOverloads constructor(
                 }
             }
         } else if (inserted == '}' || inserted == ')' || inserted == ']') {
-            // Saltar sobre el cierre existente
             val nextChar = if (cursor < s.length) s[cursor] else null
             if (nextChar == inserted) {
                 suppressWatcher = true
@@ -249,7 +249,6 @@ class EditorView @JvmOverloads constructor(
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        // Borrado inteligente de pares vacíos { }, ( ), [ ], "", ''
         if (keyCode == KeyEvent.KEYCODE_DEL && event?.action == KeyEvent.ACTION_DOWN) {
             val editable = text
             if (editable != null) {
@@ -274,8 +273,6 @@ class EditorView @JvmOverloads constructor(
         return super.onKeyDown(keyCode, event)
     }
 
-    // ---------------- API pública compatible ----------------
-
     fun syncToNative() {
         text?.toString()?.let { NativeBridge.setText(it) }
     }
@@ -291,6 +288,25 @@ class EditorView @JvmOverloads constructor(
             suppressWatcher = false
         }
         resetUndoHistory()
+    }
+
+    /**
+     * Sustituye el contenido sin disparar onDocumentModified ni empujar undo.
+     * Útil al cambiar de pestaña o cargar un archivo para no marcar como modificado.
+     */
+    fun setTextSilently(content: String) {
+        suppressWatcher = true
+        try {
+            setText(content)
+            lastSnapshot = content
+            lastSnapshotSelection = selectionStart.coerceIn(0, content.length)
+            lastKnownTextLength = content.length
+            selectionBeforeChange = lastSnapshotSelection
+        } finally {
+            suppressWatcher = false
+        }
+        scheduleSyntaxHighlight()
+        post { updateGutterWidth() }
     }
 
     fun resetUndoHistory() {
@@ -352,6 +368,30 @@ class EditorView @JvmOverloads constructor(
         post { updateGutterWidth() }
     }
 
+    private fun applyAtomicEdit(newText: String, newSelection: Int) {
+        val currentText = text?.toString() ?: ""
+        if (currentText == newText) return
+        val currentSel = selectionStart.coerceIn(0, currentText.length)
+        pushUndoState(HistoryState(currentText, currentSel))
+        redoStack.clear()
+
+        suppressWatcher = true
+        try {
+            setText(newText)
+            val pos = newSelection.coerceIn(0, newText.length)
+            setSelection(pos)
+            lastSnapshot = newText
+            lastSnapshotSelection = pos
+            lastKnownTextLength = newText.length
+            selectionBeforeChange = pos
+        } finally {
+            suppressWatcher = false
+        }
+        onDocumentModified?.invoke()
+        scheduleSyntaxHighlight()
+        post { updateGutterWidth() }
+    }
+
     fun insertIndentTab() {
         val editable = text ?: return
         val start = selectionStart.coerceIn(0, editable.length)
@@ -389,7 +429,242 @@ class EditorView @JvmOverloads constructor(
         setSelection(pos)
     }
 
-    // ---------------- Resaltado de sintaxis ----------------
+    fun insertSnippet(snippetId: String) {
+        val current = text?.toString() ?: ""
+        val cursor = selectionStart.coerceIn(0, current.length)
+        val lineStart = if (cursor == 0) 0 else current.lastIndexOf('\n', cursor - 1) + 1
+        val indent = current.substring(lineStart, cursor).takeWhile { it == ' ' || it == '\t' }
+
+        val (snippet, cursorOffset) = when (snippetId.lowercase()) {
+            "main" -> {
+                val block = "int main() {\n$indent    \n$indent    return 0;\n$indent}"
+                block to ("int main() {\n$indent    ".length)
+            }
+            "cout" -> {
+                val block = "std::cout << \"\" << std::endl;"
+                block to "std::cout << \"".length
+            }
+            "include" -> {
+                val block = "#include <>"
+                block to "#include <".length
+            }
+            "for" -> {
+                val block = "for (int i = 0; i < n; ++i) {\n$indent    \n$indent}"
+                block to "for (int i = 0; i < n; ++i) {\n$indent    ".length
+            }
+            else -> return
+        }
+
+        val updated = current.substring(0, cursor) + snippet + current.substring(cursor)
+        applyAtomicEdit(updated, cursor + cursorOffset)
+    }
+
+    fun duplicateCurrentLine() {
+        val current = text?.toString() ?: ""
+        if (current.isEmpty()) return
+        val cursor = selectionStart.coerceIn(0, current.length)
+        val lineStart = if (cursor == 0) 0 else current.lastIndexOf('\n', cursor - 1) + 1
+        val lineEndIdx = current.indexOf('\n', cursor).let { if (it == -1) current.length else it }
+        val lineText = current.substring(lineStart, lineEndIdx)
+        val updated = current.substring(0, lineEndIdx) + "\n" + lineText + current.substring(lineEndIdx)
+        val offsetInLine = cursor - lineStart
+        applyAtomicEdit(updated, lineEndIdx + 1 + offsetInLine)
+    }
+
+    fun moveCurrentLine(direction: Int) {
+        val current = text?.toString() ?: ""
+        if (current.isEmpty()) return
+        val lines = current.split('\n').toMutableList()
+        val cursor = selectionStart.coerceIn(0, current.length)
+
+        var lineIdx = 0
+        var acc = 0
+        for (i in lines.indices) {
+            val end = acc + lines[i].length
+            if (cursor <= end || i == lines.lastIndex) {
+                lineIdx = i
+                break
+            }
+            acc = end + 1
+        }
+
+        val targetIdx = lineIdx + direction
+        if (targetIdx !in lines.indices) return
+
+        val offsetInLine = (cursor - acc).coerceIn(0, lines[lineIdx].length)
+        val temp = lines[lineIdx]
+        lines[lineIdx] = lines[targetIdx]
+        lines[targetIdx] = temp
+
+        val updated = lines.joinToString("\n")
+        var newCursor = 0
+        for (i in 0 until targetIdx) {
+            newCursor += lines[i].length + 1
+        }
+        newCursor += offsetInLine.coerceIn(0, lines[targetIdx].length)
+        applyAtomicEdit(updated, newCursor)
+    }
+
+    fun findNext(query: String, fromIndex: Int = selectionEnd.coerceAtLeast(0)): Int {
+        if (query.isEmpty()) return -1
+        val content = text?.toString() ?: return -1
+        val start = fromIndex.coerceIn(0, content.length)
+        var idx = content.indexOf(query, start)
+        if (idx == -1 && start > 0) {
+            idx = content.indexOf(query, 0)
+        }
+        if (idx != -1) {
+            requestFocus()
+            setSelection(idx, idx + query.length)
+        }
+        return idx
+    }
+
+    fun replaceCurrentMatch(query: String, replacement: String): Boolean {
+        if (query.isEmpty()) return false
+        val current = text?.toString() ?: return false
+        val start = selectionStart.coerceIn(0, current.length)
+        val end = selectionEnd.coerceIn(start, current.length)
+        if (current.substring(start, end) != query) {
+            return findNext(query, end) != -1
+        }
+        val updated = current.substring(0, start) + replacement + current.substring(end)
+        val newCursor = start + replacement.length
+        applyAtomicEdit(updated, newCursor)
+        findNext(query, newCursor)
+        return true
+    }
+
+    fun replaceAllMatches(query: String, replacement: String): Int {
+        if (query.isEmpty()) return 0
+        val current = text?.toString() ?: return 0
+        var count = 0
+        var idx = 0
+        val sb = StringBuilder(current.length)
+        while (idx < current.length) {
+            val found = current.indexOf(query, idx)
+            if (found == -1) {
+                sb.append(current, idx, current.length)
+                break
+            }
+            sb.append(current, idx, found)
+            sb.append(replacement)
+            count++
+            idx = found + query.length
+        }
+        if (count > 0) {
+            applyAtomicEdit(sb.toString(), (selectionStart).coerceIn(0, sb.length))
+        }
+        return count
+    }
+
+    fun getIdentifierAtCursor(): String? {
+        val content = text?.toString() ?: return null
+        if (content.isEmpty()) return null
+        val cursor = selectionStart.coerceIn(0, content.length)
+        var start = cursor
+        while (start > 0 && isIdentPart(content[start - 1])) start--
+        var end = cursor
+        while (end < content.length && isIdentPart(content[end])) end++
+        if (start >= end) return null
+        val candidate = content.substring(start, end)
+        if (!isValidIdentifier(candidate) || candidate in cppKeywords) return null
+        return candidate
+    }
+
+    fun renameSymbol(oldName: String, newName: String): Int {
+        val oldTrim = oldName.trim()
+        val newTrim = newName.trim()
+        if (!isValidIdentifier(oldTrim) || !isValidIdentifier(newTrim)) return -1
+        if (oldTrim in cppKeywords || newTrim in cppKeywords) return -1
+        if (oldTrim == newTrim) return 0
+
+        val content = text?.toString() ?: return 0
+        val n = content.length
+        val out = StringBuilder(n)
+        var i = 0
+        var replacements = 0
+
+        while (i < n) {
+            val ch = content[i]
+
+            if (ch == '/' && i + 1 < n && content[i + 1] == '/') {
+                val endLine = content.indexOf('\n', i).let { if (it == -1) n else it }
+                out.append(content, i, endLine)
+                i = endLine
+                continue
+            }
+
+            if (ch == '/' && i + 1 < n && content[i + 1] == '*') {
+                val endBlock = content.indexOf("*/", i + 2).let { if (it == -1) n else it + 2 }
+                out.append(content, i, endBlock)
+                i = endBlock
+                continue
+            }
+
+            if (ch == '"' || ch == '\'') {
+                val quote = ch
+                out.append(quote)
+                i++
+                while (i < n) {
+                    val c = content[i]
+                    out.append(c)
+                    if (c == '\\' && i + 1 < n) {
+                        out.append(content[i + 1])
+                        i += 2
+                        continue
+                    }
+                    i++
+                    if (c == quote) break
+                }
+                continue
+            }
+
+            if (isIdentStart(ch)) {
+                var end = i + 1
+                while (end < n && isIdentPart(content[end])) end++
+                val token = content.substring(i, end)
+                if (token == oldTrim && token !in cppKeywords) {
+                    out.append(newTrim)
+                    replacements++
+                } else {
+                    out.append(token)
+                }
+                i = end
+                continue
+            }
+
+            out.append(ch)
+            i++
+        }
+
+        if (replacements > 0) {
+            val pos = selectionStart.coerceIn(0, out.length)
+            applyAtomicEdit(out.toString(), pos)
+        }
+        return replacements
+    }
+
+    private fun isIdentStart(c: Char): Boolean = c.isLetter() || c == '_'
+    private fun isIdentPart(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
+    private fun isValidIdentifier(name: String): Boolean =
+        name.isNotEmpty() && isIdentStart(name[0]) && name.all { isIdentPart(it) }
+
+    private val cppKeywords = setOf(
+        "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor",
+        "bool", "break", "case", "catch", "char", "char8_t", "char16_t", "char32_t",
+        "class", "compl", "concept", "const", "consteval", "constexpr", "constinit",
+        "const_cast", "continue", "co_await", "co_return", "co_yield", "decltype",
+        "default", "delete", "do", "double", "dynamic_cast", "else", "enum",
+        "explicit", "export", "extern", "false", "float", "for", "friend", "goto",
+        "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept",
+        "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private", "protected",
+        "public", "register", "reinterpret_cast", "requires", "return", "short",
+        "signed", "sizeof", "static", "static_assert", "static_cast", "struct",
+        "switch", "template", "this", "thread_local", "throw", "true", "try",
+        "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual",
+        "void", "volatile", "wchar_t", "while", "xor", "xor_eq"
+    )
 
     private fun scheduleSyntaxHighlight() {
         highlightRunnable?.let { highlightHandler.removeCallbacks(it) }
@@ -441,8 +716,6 @@ class EditorView @JvmOverloads constructor(
 
     private class CppColorSpan(color: Int) : ForegroundColorSpan(color)
 
-    // ---------------- Medidas, gutter y guías ----------------
-
     private fun updateMetrics() {
         val textSizePx = paint.textSize
         if (textSizePx > 0f) {
@@ -457,10 +730,11 @@ class EditorView @JvmOverloads constructor(
         val digits = lines.toString().length
         val sample = "9".repeat(digits)
         lineNumberPaint.getTextBounds(sample, 0, sample.length, lineNumberRect)
-        val newWidth = lineNumberRect.width() + dpToPx(24f).toInt()
-        if (newWidth != lineNumberWidth || paddingLeft != newWidth) {
+        val newWidth = gutterLeftMarginPx + lineNumberRect.width() + gutterRightGapPx
+        val desiredLeftPadding = newWidth + textAfterGutterGapPx
+        if (newWidth != lineNumberWidth || paddingLeft != desiredLeftPadding) {
             lineNumberWidth = newWidth
-            setPadding(lineNumberWidth, paddingTop, paddingRight, paddingBottom)
+            setPadding(desiredLeftPadding, paddingTop, paddingRight, paddingBottom)
         }
     }
 
@@ -510,11 +784,10 @@ class EditorView @JvmOverloads constructor(
         val firstVisible = layout.getLineForVertical(max(0, topLayoutY))
         val lastVisible = layout.getLineForVertical(min(layout.height, bottomLayoutY))
 
-        // 1) Resaltado sutil de la línea activa + guías de indentación
         val activeLineTop = padTop + layout.getLineTop(cursorLine) - scrollYPos
         val activeLineBottom = padTop + layout.getLineBottom(cursorLine) - scrollYPos
         canvas.drawRect(
-            0f,
+            lineNumberWidth.toFloat(),
             activeLineTop.toFloat(),
             width.toFloat(),
             activeLineBottom.toFloat(),
@@ -555,14 +828,28 @@ class EditorView @JvmOverloads constructor(
             }
         }
 
-        // 2) Texto principal
         super.onDraw(canvas)
 
-        // 3) Gutter izquierdo fijo
         val gutterRight = lineNumberWidth.toFloat()
         canvas.save()
         canvas.clipRect(0f, 0f, gutterRight, height.toFloat())
         canvas.drawColor(gutterBgColor)
+
+        canvas.drawRect(
+            0f,
+            activeLineTop.toFloat(),
+            gutterRight,
+            activeLineBottom.toFloat(),
+            activeLineFillPaint
+        )
+        canvas.drawRect(
+            0f,
+            activeLineTop.toFloat(),
+            dpToPx(3f),
+            activeLineBottom.toFloat(),
+            activeLineAccentPaint
+        )
+
         canvas.drawLine(
             gutterRight - dpToPx(0.5f),
             0f,
@@ -576,7 +863,7 @@ class EditorView @JvmOverloads constructor(
             val baseline = (padTop + layout.getLineBaseline(line) - scrollYPos).toFloat()
             val numberStr = (line + 1).toString()
             val numberPaint = if (line == cursorLine) activeLineNumberPaint else lineNumberPaint
-            canvas.drawText(numberStr, gutterRight - dpToPx(8f), baseline, numberPaint)
+            canvas.drawText(numberStr, gutterRight - gutterRightGapPx, baseline, numberPaint)
         }
         canvas.restore()
     }
