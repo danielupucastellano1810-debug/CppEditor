@@ -1,10 +1,20 @@
 package com.example.cppeditor
 
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -17,6 +27,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.GravityCompat
+import androidx.core.view.WindowCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -28,11 +39,19 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
 
     private data class SessionTab(
-        val key: String,
-        val name: String,
+        var key: String,
+        var name: String,
         var file: DocumentFile?,
         var content: String,
         var modified: Boolean = false
+    )
+
+    private data class Diagnostic(
+        val file: String,
+        val line: Int,
+        val column: Int,
+        val severity: String,
+        val message: String
     )
 
     private lateinit var drawerLayout: DrawerLayout
@@ -43,11 +62,11 @@ class MainActivity : AppCompatActivity() {
 
     private val sessionTabs = ArrayList<SessionTab>()
     private lateinit var tabContainer: LinearLayout
+    private lateinit var explorerContainer: LinearLayout
 
     private lateinit var tvActiveFile: TextView
     private lateinit var tvModifiedIndicator: TextView
 
-    private lateinit var consolePanel: LinearLayout
     private lateinit var tvConsoleOutput: TextView
     private lateinit var consoleScroll: ScrollView
 
@@ -55,7 +74,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnInstallTermux: Button
     private lateinit var tvFontSize: TextView
 
+    private var lastConsoleAction: (() -> Unit)? = null
+
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+
+    private val diagnosticRegex = Regex(
+        """^(.+?):(\d+)(?::(\d+))?:\s*(error|warning|fatal error|note)\s*:\s*(.+)$"""
+    )
 
     private val openDirectoryLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -67,8 +92,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val createDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) handleSaveAs(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, true)
         setContentView(R.layout.activity_main)
 
         drawerLayout = findViewById(R.id.drawerLayout)
@@ -85,10 +117,13 @@ class MainActivity : AppCompatActivity() {
         tvModifiedIndicator.text = "●"
         tvModifiedIndicator.setTextColor(Color.parseColor("#E5C07B"))
 
-        consolePanel = findViewById(R.id.consolePanel)
         tvConsoleOutput = findViewById(R.id.tvConsoleOutput)
         consoleScroll = findViewById(R.id.consoleScroll)
+        tvConsoleOutput.movementMethod = LinkMovementMethod.getInstance()
+        tvConsoleOutput.highlightColor = Color.TRANSPARENT
         val btnClearConsole = findViewById<Button>(R.id.btnClearConsole)
+        val btnCopyConsole = findViewById<Button>(R.id.btnCopyConsole)
+        val btnRetryLast = findViewById<Button>(R.id.btnRetryLast)
 
         tvTermuxStatus = findViewById(R.id.tvTermuxStatus)
         btnInstallTermux = findViewById(R.id.btnInstallTermux)
@@ -97,12 +132,23 @@ class MainActivity : AppCompatActivity() {
         val btnFontPlus = findViewById<Button>(R.id.btnFontPlus)
 
         tabContainer = findViewById(R.id.tabContainer)
+        explorerContainer = findViewById(R.id.explorerContainer)
+
+        // Explorador adjuntado al cajón izquierdo
+        fileExplorer = FileExplorerDialog(this) { file, content ->
+            currentFile = file
+            val key = file.uri.toString()
+            val name = file.name ?: "main.cpp"
+            openOrSwitchTab(key, name, file, content)
+            appendConsole("[INFO] Archivo abierto: $name")
+            Toast.makeText(this, "Abierto: $name", Toast.LENGTH_SHORT).show()
+            drawerLayout.closeDrawer(GravityCompat.START)
+        }
+        fileExplorer.attachTo(explorerContainer)
 
         val initialText = if (editorView.text.isNullOrEmpty()) {
             "#include <iostream>\n\nint main() {\n    std::cout << \"Hello CppEditor\" << std::endl;\n    return 0;\n}\n"
-        } else {
-            editorView.text.toString()
-        }
+        } else editorView.text.toString()
 
         val initialTab = SessionTab(
             key = activeTabKey,
@@ -144,6 +190,8 @@ class MainActivity : AppCompatActivity() {
             QuickBarAdapter.QuickAction("MOVE_UP", "↑L"),
             QuickBarAdapter.QuickAction("MOVE_DOWN", "↓L"),
             QuickBarAdapter.QuickAction("SNIPPETS", "{ }"),
+            QuickBarAdapter.QuickAction("GOTO_LINE", "⇥L"),
+            QuickBarAdapter.QuickAction("QUICK_NAV", "⌘"),
             QuickBarAdapter.QuickAction("RENAME", "✎Var"),
             QuickBarAdapter.QuickAction("{", "{"),
             QuickBarAdapter.QuickAction("}", "}"),
@@ -154,58 +202,56 @@ class MainActivity : AppCompatActivity() {
             QuickBarAdapter.QuickAction("RIGHT", "→")
         )
         quickBar.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        quickBar.adapter = QuickBarAdapter(actions) { action ->
-            handleQuickAction(action)
-        }
-
-        fileExplorer = FileExplorerDialog(this) { file, content ->
-            currentFile = file
-            val key = file.uri.toString()
-            val name = file.name ?: "main.cpp"
-            openOrSwitchTab(key, name, file, content)
-            appendConsole("[INFO] Archivo abierto: $name")
-            Toast.makeText(this, "Abierto: $name", Toast.LENGTH_SHORT).show()
-        }
+        quickBar.adapter = QuickBarAdapter(actions) { action -> handleQuickAction(action) }
 
         btnOpen.setOnClickListener {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
             openDirectoryLauncher.launch(intent)
         }
 
-        btnSave.setOnClickListener {
-            saveCurrentFile()
-        }
+        btnSave.setOnClickListener { saveCurrentFile() }
 
-        btnCompile.setOnClickListener {
+        val compileAction: () -> Unit = {
             val hasTermux = isPackageInstalled("com.termux")
             val hasTermuxX11 = isPackageInstalled("com.termux.x11")
             val msg = if (hasTermux) {
                 "Termux instalado. Compilación disponible (Termux X11: ${if (hasTermuxX11) "sí" else "no"})."
-            } else {
-                "Termux no instalado"
-            }
+            } else "Termux no instalado"
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             appendConsole("[BUILD] $msg")
             refreshTermuxStatus()
             drawerLayout.openDrawer(GravityCompat.END)
         }
+        btnCompile.setOnClickListener {
+            lastConsoleAction = compileAction
+            compileAction()
+        }
 
         btnClearConsole.setOnClickListener {
             tvConsoleOutput.text = ""
+            editorView.clearDiagnostics()
+        }
+
+        btnCopyConsole.setOnClickListener {
+            val clip = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clip.setPrimaryClip(ClipData.newPlainText("CppEditor Console", tvConsoleOutput.text))
+            Toast.makeText(this, "Salida copiada", Toast.LENGTH_SHORT).show()
+        }
+
+        btnRetryLast.setOnClickListener {
+            val action = lastConsoleAction
+            if (action != null) action()
+            else Toast.makeText(this, "Sin comando previo", Toast.LENGTH_SHORT).show()
         }
 
         btnLeftDrawer.setOnClickListener {
-            if (drawerLayout.isDrawerOpen(GravityCompat.START)) {
-                drawerLayout.closeDrawer(GravityCompat.START)
-            } else {
-                drawerLayout.openDrawer(GravityCompat.START)
-            }
+            if (drawerLayout.isDrawerOpen(GravityCompat.START)) drawerLayout.closeDrawer(GravityCompat.START)
+            else drawerLayout.openDrawer(GravityCompat.START)
         }
 
         btnRightDrawer.setOnClickListener {
-            if (drawerLayout.isDrawerOpen(GravityCompat.END)) {
-                drawerLayout.closeDrawer(GravityCompat.END)
-            } else {
+            if (drawerLayout.isDrawerOpen(GravityCompat.END)) drawerLayout.closeDrawer(GravityCompat.END)
+            else {
                 refreshTermuxStatus()
                 drawerLayout.openDrawer(GravityCompat.END)
             }
@@ -213,13 +259,11 @@ class MainActivity : AppCompatActivity() {
 
         btnInstallTermux.setOnClickListener {
             try {
-                val intent = Intent(
-                    Intent.ACTION_VIEW,
-                    Uri.parse("https://f-droid.org/packages/com.termux/")
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/com.termux/"))
                 )
-                startActivity(intent)
-            } catch (e: Exception) {
-                Toast.makeText(this, "No se pudo abrir el enlace de Termux", Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                Toast.makeText(this, "No se pudo abrir el enlace", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -265,14 +309,10 @@ class MainActivity : AppCompatActivity() {
         if (tab == null) {
             tab = SessionTab(key, name, file, content, modified = false)
             sessionTabs.add(0, tab)
-            if (sessionTabs.size > 8) {
-                sessionTabs.removeAt(sessionTabs.lastIndex)
-            }
+            if (sessionTabs.size > 8) sessionTabs.removeAt(sessionTabs.lastIndex)
         } else {
             tab.file = file ?: tab.file
-            if (!tab.modified) {
-                tab.content = content
-            }
+            if (!tab.modified) tab.content = content
         }
 
         activeTabKey = tab.key
@@ -300,12 +340,9 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER_VERTICAL or Gravity.START
                 setTextColor(if (selected) Color.WHITE else Color.parseColor("#B5B5B5"))
                 setBackgroundColor(if (selected) Color.parseColor("#1E1E1E") else Color.parseColor("#2D2D2D"))
-                val lp = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(34)
-                )
-                lp.setMargins(0, 0, 0, dp(4))
-                layoutParams = lp
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(34)
+                ).apply { setMargins(0, 0, 0, dp(4)) }
                 setPadding(dp(10), 0, dp(10), 0)
                 setOnClickListener {
                     if (tab.key != activeTabKey) {
@@ -321,8 +358,8 @@ class MainActivity : AppCompatActivity() {
     private fun saveCurrentFile() {
         val file = currentFile
         if (file == null) {
-            Toast.makeText(this, "No hay archivo abierto", Toast.LENGTH_SHORT).show()
-            appendConsole("[WARN] No hay archivo abierto para guardar")
+            val suggestedName = currentTab()?.name ?: "main.cpp"
+            createDocumentLauncher.launch(suggestedName)
             return
         }
         editorView.syncToNative()
@@ -339,11 +376,37 @@ class MainActivity : AppCompatActivity() {
         } else {
             appendConsole("[ERROR] Error al guardar: ${file.name}")
         }
-        Toast.makeText(
-            this,
-            if (success) "Guardado" else "Error al guardar",
-            Toast.LENGTH_SHORT
-        ).show()
+        Toast.makeText(this, if (success) "Guardado" else "Error al guardar", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun handleSaveAs(uri: Uri) {
+        try {
+            val content = editorView.text?.toString() ?: ""
+            contentResolver.openOutputStream(uri, "wt")?.use { output ->
+                output.write(content.toByteArray(Charsets.UTF_8))
+            }
+            val docFile = DocumentFile.fromSingleUri(this, uri)
+            if (docFile != null) {
+                val tab = currentTab()
+                if (tab != null) {
+                    tab.key = uri.toString()
+                    tab.name = docFile.name ?: "main.cpp"
+                    tab.file = docFile
+                    tab.content = content
+                    tab.modified = false
+                    activeTabKey = tab.key
+                }
+                currentFile = docFile
+                setModifiedIndicator(false)
+                updateActiveTabName(docFile.name ?: "main.cpp")
+                renderSessionTabs()
+                appendConsole("[SAVE] Guardado como: ${docFile.name}")
+                Toast.makeText(this, "Guardado como: ${docFile.name}", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: Exception) {
+            appendConsole("[ERROR] Error al guardar como: ${e.message}")
+            Toast.makeText(this, "Error al guardar: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun showSnippetsDialog() {
@@ -363,15 +426,46 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun showGoToLineDialog() {
+        val input = EditText(this).apply {
+            hint = "Número de línea"
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Ir a línea")
+            .setView(input)
+            .setPositiveButton("Ir") { _, _ ->
+                val line = input.text.toString().toIntOrNull()
+                if (line != null && line > 0) editorView.goToLine(line, 0)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun showQuickNavigateDialog() {
+        val items = editorView.listFunctionsAndIncludes()
+        if (items.isEmpty()) {
+            Toast.makeText(this, "No se encontraron funciones ni #include", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = items.map { "${it.kind}: ${it.label}  (L${it.line})" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Navegación rápida")
+            .setItems(labels) { _, which ->
+                val item = items[which]
+                editorView.goToLine(item.line, 0)
+            }
+            .setNegativeButton("Cerrar", null)
+            .show()
+    }
+
     private fun showRenameSymbolDialog(prefillOld: String? = null) {
         val detected = prefillOld ?: editorView.getSelectedOrIdentifierAtCursor() ?: ""
         val inputOld = EditText(this).apply {
             hint = "Variable actual"
             setText(detected)
         }
-        val inputNew = EditText(this).apply {
-            hint = "Nuevo nombre"
-        }
+        val inputNew = EditText(this).apply { hint = "Nuevo nombre" }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), 0)
@@ -382,7 +476,7 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("Renombrar variable en archivo")
             .setView(box)
-            .setPositiveButton("Renombrar") { _, _ ->
+            .setPositiveButton("Vista previa") { _, _ ->
                 val oldName = inputOld.text.toString().trim()
                 val newName = inputNew.text.toString().trim()
                 when {
@@ -391,17 +485,32 @@ class MainActivity : AppCompatActivity() {
                     oldName == newName ->
                         Toast.makeText(this, "El nombre no cambió", Toast.LENGTH_SHORT).show()
                     else -> {
-                        val count = editorView.renameSymbol(oldName, newName)
-                        when {
-                            count < 0 ->
-                                Toast.makeText(this, "Identificador inválido", Toast.LENGTH_SHORT).show()
-                            count == 0 ->
-                                Toast.makeText(this, "No se encontraron ocurrencias de '$oldName'", Toast.LENGTH_SHORT).show()
-                            else -> {
-                                editorView.syncToNative()
-                                appendConsole("[RENAME] '$oldName' -> '$newName' ($count reemplazos)")
-                                Toast.makeText(this, "Renombradas $count ocurrencias", Toast.LENGTH_SHORT).show()
+                        val matches = editorView.findSymbolOccurrences(oldName)
+                        if (matches.isEmpty()) {
+                            Toast.makeText(this, "No se encontraron ocurrencias de '$oldName'", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val linesList = matches.map { it.line }.distinct().sorted()
+                            val preview = buildString {
+                                append("Se reemplazarán ${matches.size} ocurrencias de '$oldName' por '$newName'.\n\n")
+                                append("Líneas: ")
+                                append(linesList.take(15).joinToString(", "))
+                                if (linesList.size > 15) append("… y ${linesList.size - 15} más")
                             }
+                            AlertDialog.Builder(this)
+                                .setTitle("Confirmar renombrado")
+                                .setMessage(preview)
+                                .setPositiveButton("Renombrar") { _, _ ->
+                                    val count = editorView.renameSymbol(oldName, newName)
+                                    if (count > 0) {
+                                        editorView.syncToNative()
+                                        appendConsole("[RENAME] '$oldName' -> '$newName' ($count reemplazos)")
+                                        Toast.makeText(this, "Renombradas $count ocurrencias", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(this, "No se pudo renombrar", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                                .setNegativeButton("Cancelar", null)
+                                .show()
                         }
                     }
                 }
@@ -415,17 +524,13 @@ class MainActivity : AppCompatActivity() {
         when (action.id) {
             "TAB" -> editorView.insertIndentTab()
             "SHIFT_TAB" -> editorView.outdentCurrentLine()
-            "UNDO" -> {
-                if (editorView.canUndo()) {
-                    editorView.undo()
-                    editorView.syncToNative()
-                }
+            "UNDO" -> if (editorView.canUndo()) {
+                editorView.undo()
+                editorView.syncToNative()
             }
-            "REDO" -> {
-                if (editorView.canRedo()) {
-                    editorView.redo()
-                    editorView.syncToNative()
-                }
+            "REDO" -> if (editorView.canRedo()) {
+                editorView.redo()
+                editorView.syncToNative()
             }
             "DUP_LINE" -> {
                 editorView.duplicateCurrentLine()
@@ -440,6 +545,8 @@ class MainActivity : AppCompatActivity() {
                 editorView.syncToNative()
             }
             "SNIPPETS" -> showSnippetsDialog()
+            "GOTO_LINE" -> showGoToLineDialog()
+            "QUICK_NAV" -> showQuickNavigateDialog()
             "RENAME" -> showRenameSymbolDialog()
             "LEFT" -> editorView.moveCursorBy(-1)
             "RIGHT" -> editorView.moveCursorBy(1)
@@ -459,20 +566,56 @@ class MainActivity : AppCompatActivity() {
         tvModifiedIndicator.visibility = if (modified) View.VISIBLE else View.INVISIBLE
     }
 
+    private fun parseDiagnostic(line: String): Diagnostic? {
+        val match = diagnosticRegex.matchEntire(line.trim()) ?: return null
+        return Diagnostic(
+            file = match.groupValues[1],
+            line = match.groupValues[2].toIntOrNull() ?: 0,
+            column = match.groupValues[3].toIntOrNull() ?: 0,
+            severity = match.groupValues[4],
+            message = match.groupValues[5]
+        )
+    }
+
     private fun appendConsole(message: String) {
         val timestamp = timeFormat.format(Date())
-        val line = "[$timestamp] $message\n"
-        tvConsoleOutput.append(line)
-        consoleScroll.post {
-            consoleScroll.fullScroll(View.FOCUS_DOWN)
+        val lines = message.split('\n')
+        for (rawLine in lines) {
+            val diag = parseDiagnostic(rawLine)
+            if (diag != null) {
+                val displayLine = "[$timestamp] $rawLine\n"
+                val color = when (diag.severity) {
+                    "error", "fatal error" -> Color.parseColor("#F14C4C")
+                    "warning" -> Color.parseColor("#CCA700")
+                    else -> Color.parseColor("#4FC1FF")
+                }
+                val sb = SpannableStringBuilder(displayLine)
+                val span = object : ClickableSpan() {
+                    override fun onClick(widget: View) {
+                        editorView.goToLine(diag.line, diag.column)
+                        editorView.markDiagnostics(mapOf(diag.line to color))
+                        drawerLayout.closeDrawer(GravityCompat.END)
+                    }
+
+                    override fun updateDrawState(ds: TextPaint) {
+                        ds.color = color
+                        ds.isUnderlineText = true
+                    }
+                }
+                sb.setSpan(span, 0, displayLine.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                tvConsoleOutput.append(sb)
+            } else {
+                tvConsoleOutput.append("[$timestamp] $rawLine\n")
+            }
         }
+        consoleScroll.post { consoleScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun isPackageInstalled(packageName: String): Boolean {
         return try {
             packageManager.getPackageInfo(packageName, 0)
             true
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
