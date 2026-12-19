@@ -10,11 +10,11 @@ import android.widget.PopupWindow
 import android.widget.TextView
 
 /**
- * Autocompletado flotante con:
- * - Etiqueta de categoría (kw/std/hdr/fn/type/var/snip).
- * - Guard de comentarios y cadenas.
- * - Prioridad: exacto > prefijo/sufijo tras :: > contains > fuzzy.
- * - Reemplazo exacto del rango del prefijo/token y ajuste de cursor.
+ * Autocompletado contextual:
+ * - Símbolos del archivo actual (funciones, tipos, variables, #define) + palabras base.
+ * - Sin duplicados y con caché por contenido para no re-escanear sin cambios.
+ * - Prioridad: exacto > prefijo (incluye ::sufijo) > contains > fuzzy.
+ * - Guard de comentarios/cadenas; respeta #include < y snippets.
  */
 class EditorAutocomplete(private val editorView: EditorView) {
 
@@ -51,6 +51,9 @@ class EditorAutocomplete(private val editorView: EditorView) {
     private var suggestions: List<Suggestion> = emptyList()
     private var prefixStart: Int = -1
     private var prefixEnd: Int = -1
+
+    private var symbolsCacheContent: String? = null
+    private var symbolsCache: List<Suggestion> = emptyList()
 
     private val includeRegex = Regex("""#\s*include\s*<([^>\n]*)$""")
 
@@ -143,7 +146,7 @@ class EditorAutocomplete(private val editorView: EditorView) {
             prefixStart = start
             prefixEnd = cursor
 
-            val symbols = extractFileSymbols(content)
+            val symbols = extractFileSymbolsCached(content)
             val pool = defaultSuggestions + symbols
 
             candidates = pool
@@ -212,20 +215,33 @@ class EditorAutocomplete(private val editorView: EditorView) {
         return -1
     }
 
+    private fun extractFileSymbolsCached(content: String): List<Suggestion> {
+        if (symbolsCacheContent == content) return symbolsCache
+        val fresh = extractFileSymbols(content)
+        symbolsCacheContent = content
+        symbolsCache = fresh
+        return fresh
+    }
+
     private fun extractFileSymbols(content: String): List<Suggestion> {
+        val source = if (content.length > 20000) content.substring(0, 20000) else content
         val names = LinkedHashMap<String, String>()
 
-        CppCodeAnalyzer.listFunctionsAndIncludes(content).forEach {
-            if (it.kind == "función") names[it.label] = "function"
+        Regex("""\b([A-Za-z_]\w*)\s*\(""").findAll(source).forEach { m ->
+            val name = m.groupValues[1]
+            if (!CppCodeAnalyzer.isKeyword(name)) {
+                names.putIfAbsent(name, "function")
+            }
         }
-
-        Regex("""\b(?:struct|class|enum)\s+([A-Za-z_]\w*)""")
-            .findAll(content)
-            .forEach { names[it.groupValues[1]] = "type" }
-
-        Regex("""\b(?:int|float|double|char|bool|auto|long|short|unsigned|size_t|std::\w+)\s+([A-Za-z_]\w*)\s*[=;,)]""")
-            .findAll(content)
-            .forEach { names[it.groupValues[1]] = "variable" }
+        Regex("""\b(?:struct|class|enum|namespace|union)\s+([A-Za-z_]\w*)""").findAll(source).forEach {
+            names.putIfAbsent(it.groupValues[1], "type")
+        }
+        Regex("""^\s*#\s*define\s+([A-Za-z_]\w*)""", RegexOption.MULTILINE).findAll(source).forEach {
+            names.putIfAbsent(it.groupValues[1], "variable")
+        }
+        Regex("""\b(?:int|float|double|char|bool|auto|long|short|unsigned|signed|size_t|std::\w+)\s+([A-Za-z_]\w*)\s*(?:=|;|,|\))""").findAll(source).forEach {
+            names.putIfAbsent(it.groupValues[1], "variable")
+        }
 
         return names.entries
             .filter { CppCodeAnalyzer.isValidIdentifier(it.key) && !CppCodeAnalyzer.isKeyword(it.key) }
@@ -257,19 +273,13 @@ class EditorAutocomplete(private val editorView: EditorView) {
                 continue
             }
             if (inString) {
-                if (c == '\\' && i + 1 < n) {
-                    i += 2
-                    continue
-                }
+                if (c == '\\' && i + 1 < n) { i += 2; continue }
                 if (c == '"') inString = false
                 i++
                 continue
             }
             if (inChar) {
-                if (c == '\\' && i + 1 < n) {
-                    i += 2
-                    continue
-                }
+                if (c == '\\' && i + 1 < n) { i += 2; continue }
                 if (c == '\'') inChar = false
                 i++
                 continue
