@@ -570,13 +570,13 @@ class MainActivity : AppCompatActivity() {
 
         val inputFind = EditText(this).apply {
             hint = "Buscar"
-            singleLine = true
+            setSingleLine(true)
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#888888"))
         }
         val inputReplace = EditText(this).apply {
             hint = "Reemplazar"
-            singleLine = true
+            setSingleLine(true)
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#888888"))
         }
