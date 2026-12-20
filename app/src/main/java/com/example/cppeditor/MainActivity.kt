@@ -22,7 +22,6 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -73,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var editorTabsScroll: HorizontalScrollView
     private lateinit var explorerContainer: LinearLayout
 
+    private lateinit var ivActiveFileIcon: ImageView
     private lateinit var tvActiveFile: TextView
     private lateinit var ivModifiedIndicator: ImageView
 
@@ -126,6 +126,7 @@ class MainActivity : AppCompatActivity() {
         val btnNewFile = findViewById<View>(R.id.btnNewFile)
         val btnNewFolder = findViewById<View>(R.id.btnNewFolder)
 
+        ivActiveFileIcon = findViewById(R.id.ivActiveFileIcon)
         tvActiveFile = findViewById(R.id.tvActiveFile)
         ivModifiedIndicator = findViewById(R.id.tvModifiedIndicator)
 
@@ -488,20 +489,20 @@ class MainActivity : AppCompatActivity() {
         tabContainer.removeAllViews()
 
         var activeTabView: View? = null
-        val accentColor = Color.parseColor("#3794FF")
-        val activeBg = Color.parseColor("#1E1E1E")
-        val inactiveBg = Color.parseColor("#252526")
-        val dividerColor = Color.parseColor("#333333")
 
         for (tab in sessionTabs) {
             val selected = tab.key == activeTabKey
             val label = if (tab.modified) "● ${tab.name}" else tab.name
+            val isCpp = isCppFileName(tab.name)
 
-            val tabSlot = FrameLayout(this).apply {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)
-                )
-                setBackgroundColor(if (selected) activeBg else inactiveBg)
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)
+                ).apply { rightMargin = dp(6) }
+                setBackgroundResource(if (selected) R.drawable.bg_tab_active else R.drawable.bg_tab_inactive)
+                setPadding(dp(10), 0, dp(6), 0)
                 setOnClickListener {
                     if (tab.key != activeTabKey) {
                         openOrSwitchTab(tab.key, tab.name, tab.file, tab.content)
@@ -509,21 +510,23 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                setPadding(dp(12), 0, dp(4), 0)
+            if (isCpp) {
+                val icon = ImageView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(15), dp(15)).apply {
+                        rightMargin = dp(6)
+                    }
+                    setImageResource(R.drawable.ic_cpp)
+                }
+                row.addView(icon)
             }
 
             val title = TextView(this).apply {
                 text = label
                 textSize = 12f
                 setSingleLine(true)
-                setTextColor(if (selected) Color.parseColor("#E6E6E6") else Color.parseColor("#9DA0A6"))
+                setTextColor(
+                    if (selected) Color.parseColor("#E6E8EC") else Color.parseColor("#737B8A")
+                )
             }
             row.addView(title)
 
@@ -531,33 +534,16 @@ class MainActivity : AppCompatActivity() {
                 text = "×"
                 textSize = 14f
                 gravity = Gravity.CENTER
-                setTextColor(if (selected) Color.parseColor("#CCCCCC") else Color.parseColor("#858585"))
-                setPadding(dp(8), 0, dp(8), 0)
+                setTextColor(
+                    if (selected) Color.parseColor("#A6AEBC") else Color.parseColor("#737B8A")
+                )
+                setPadding(dp(8), 0, dp(4), 0)
                 setOnClickListener { closeTab(tab) }
             }
             row.addView(close)
-            tabSlot.addView(row)
 
-            val bottomIndicator = View(this).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    if (selected) dp(2) else dp(1)
-                ).apply { gravity = Gravity.BOTTOM }
-                setBackgroundColor(if (selected) accentColor else dividerColor)
-            }
-            tabSlot.addView(bottomIndicator)
-
-            val rightSep = View(this).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    dp(1),
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                ).apply { gravity = Gravity.END }
-                setBackgroundColor(dividerColor)
-            }
-            tabSlot.addView(rightSep)
-
-            if (selected) activeTabView = tabSlot
-            tabContainer.addView(tabSlot)
+            if (selected) activeTabView = row
+            tabContainer.addView(row)
         }
 
         activeTabView?.let { target ->
@@ -625,6 +611,11 @@ class MainActivity : AppCompatActivity() {
         val lastSep = trimmed.lastIndexOfAny(charArrayOf('/', '\\'))
         val hasExtension = lastDot > lastSep && lastDot < trimmed.length - 1
         return if (hasExtension) trimmed else "$trimmed.cpp"
+    }
+
+    private fun isCppFileName(name: String): Boolean {
+        val cppExts = listOf(".cpp", ".cc", ".cxx", ".c++", ".h", ".hpp", ".hh", ".hxx", ".c")
+        return cppExts.any { name.endsWith(it, ignoreCase = true) }
     }
 
     private fun saveCurrentFile() {
@@ -798,18 +789,18 @@ class MainActivity : AppCompatActivity() {
         val inputFind = EditText(this).apply {
             hint = "Buscar"
             setSingleLine(true)
-            setTextColor(Color.parseColor("#E6E6E6"))
-            setHintTextColor(Color.parseColor("#888888"))
+            setTextColor(Color.parseColor("#E6E8EC"))
+            setHintTextColor(Color.parseColor("#737B8A"))
         }
         val inputReplace = EditText(this).apply {
             hint = "Reemplazar"
             setSingleLine(true)
-            setTextColor(Color.parseColor("#E6E6E6"))
-            setHintTextColor(Color.parseColor("#888888"))
+            setTextColor(Color.parseColor("#E6E8EC"))
+            setHintTextColor(Color.parseColor("#737B8A"))
         }
         val counter = TextView(this).apply {
             text = "0/0"
-            setTextColor(Color.parseColor("#B5B5B5"))
+            setTextColor(Color.parseColor("#A6AEBC"))
             textSize = 12f
             gravity = Gravity.CENTER
         }
@@ -860,7 +851,7 @@ class MainActivity : AppCompatActivity() {
                 text = label
                 textSize = 11f
                 isAllCaps = false
-                setTextColor(Color.parseColor("#E6E6E6"))
+                setTextColor(Color.parseColor("#E6E8EC"))
                 setBackgroundResource(R.drawable.bg_chip)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)
@@ -1003,6 +994,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateActiveTabName(name: String) {
         tvActiveFile.text = name
+        ivActiveFileIcon.setImageResource(
+            if (isCppFileName(name)) R.drawable.ic_cpp else R.drawable.ic_file
+        )
     }
 
     private fun setModifiedIndicator(modified: Boolean) {
@@ -1029,7 +1023,7 @@ class MainActivity : AppCompatActivity() {
     private fun colorForSeverity(severity: String): Int = when (severity) {
         "error", "fatal error" -> Color.parseColor("#F14C4C")
         "warning" -> Color.parseColor("#CCA700")
-        else -> Color.parseColor("#4FC1FF")
+        else -> Color.parseColor("#4FB3C8")
     }
 
     private fun addDiagnosticLine(line: Int, severity: String, color: Int) {
