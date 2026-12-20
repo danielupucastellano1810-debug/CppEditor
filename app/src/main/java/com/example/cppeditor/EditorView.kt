@@ -227,7 +227,7 @@ class EditorView @JvmOverloads constructor(
             override fun onDestroyActionMode(mode: ActionMode?) {}
         })
 
-        autocomplete = EditorAutocomplete(this)
+        autocomplete = EditorAutocomplete(context, this)
         isSaveEnabled = false
         editorInitialized = true
     }
@@ -684,7 +684,7 @@ class EditorView @JvmOverloads constructor(
     private fun copySelectionOrIdentifier() {
         val content = text?.toString() ?: return
         val s = selectionStart.coerceIn(0, content.length)
-        val e = selectionEnd.coerceIn(0, content.length)
+        val e = selectionEnd.coerceIn(s, content.length)
         val toCopy = if (e > s) content.substring(s, e) else getSelectedOrIdentifierAtCursor() ?: return
         clipboard.setPrimaryClip(ClipData.newPlainText("CppEditor", toCopy))
     }
@@ -721,7 +721,7 @@ class EditorView @JvmOverloads constructor(
     private fun scheduleAutocomplete() {
         if (isDisposed) return
         autocompleteRunnable?.let { autocompleteHandler.removeCallbacks(it) }
-        val r = Runnable { if (!isDisposed) autocomplete?.refresh() }
+        val r = Runnable { if (!isDisposed) autocomplete?.scheduleUpdate() }
         autocompleteRunnable = r
         autocompleteHandler.postDelayed(r, 100L)
     }
@@ -898,7 +898,8 @@ class EditorView @JvmOverloads constructor(
         cancelPostedCallbacks()
         autocompleteHandler.removeCallbacksAndMessages(null)
         autocompleteRunnable = null
-        autocomplete?.dismiss()
+        autocomplete?.cleanup()
+        autocomplete = null
         decorationHandler.removeCallbacksAndMessages(null)
         decorationRunnable = null
         syntaxController.cleanup()
