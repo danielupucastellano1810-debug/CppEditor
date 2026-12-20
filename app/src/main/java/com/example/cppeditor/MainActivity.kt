@@ -49,6 +49,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var editorView: EditorView
+    private lateinit var autocomplete: EditorAutocomplete
     private lateinit var tvActiveFile: TextView
     private lateinit var ivActiveFileIcon: ImageView
     private lateinit var tvModifiedIndicator: ImageView
@@ -100,6 +101,7 @@ class MainActivity : AppCompatActivity() {
 
         drawerLayout = findViewById(R.id.drawerLayout)
         editorView = findViewById(R.id.editorView)
+        autocomplete = EditorAutocomplete(this, editorView)
         tvActiveFile = findViewById(R.id.tvActiveFile)
         ivActiveFileIcon = findViewById(R.id.ivActiveFileIcon)
         tvModifiedIndicator = findViewById(R.id.tvModifiedIndicator)
@@ -187,6 +189,7 @@ class MainActivity : AppCompatActivity() {
                 tab.content = editorView.text?.toString() ?: ""
                 tab.modified = true
                 tvModifiedIndicator.visibility = View.VISIBLE
+                syncNativeBuffer(tab.content)
                 refreshTabs()
             }
             runLocalDiagnostics()
@@ -201,10 +204,17 @@ class MainActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
                 if (!suppressTabSync && activeTabIndex in openTabs.indices) {
+                    val content = s?.toString().orEmpty()
                     openTabs[activeTabIndex].cursorPos = editorView.selectionStart.coerceAtLeast(0)
+                    syncNativeBuffer(content)
+                    autocomplete.scheduleUpdate()
                 }
             }
         })
+    }
+
+    private fun syncNativeBuffer(content: String) {
+        runCatching { NativeBridge.setText(content) }
     }
 
     private fun setupButtons() {
@@ -349,6 +359,9 @@ class MainActivity : AppCompatActivity() {
             suppressTabSync = false
         }
 
+        syncNativeBuffer(tab.content)
+        WorkspaceSymbolIndex.rebuildAsync(File(filesDir, "workspace"), tab.localFile)
+
         tvActiveFile.text = "Workspace"
         ivActiveFileIcon.setImageResource(R.drawable.ic_cpp)
         tvModifiedIndicator.visibility = if (tab.modified) View.VISIBLE else View.INVISIBLE
@@ -458,6 +471,7 @@ class MainActivity : AppCompatActivity() {
                 tab.modified = false
                 tvModifiedIndicator.visibility = View.INVISIBLE
                 refreshTabs()
+                WorkspaceSymbolIndex.rebuildAsync(File(filesDir, "workspace"), existingFile)
                 Toast.makeText(this, "Guardado: ${existingFile.name}", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 Toast.makeText(this, "Error al guardar", Toast.LENGTH_SHORT).show()
@@ -471,6 +485,7 @@ class MainActivity : AppCompatActivity() {
                 tab.modified = false
                 tvModifiedIndicator.visibility = View.INVISIBLE
                 refreshTabs()
+                WorkspaceSymbolIndex.rebuildAsync(dir, target)
                 Toast.makeText(this, "Guardado en workspace/${target.name}", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 Toast.makeText(this, "Error al guardar", Toast.LENGTH_SHORT).show()
@@ -531,6 +546,8 @@ class MainActivity : AppCompatActivity() {
         explorerContainer.removeAllViews()
         val density = resources.displayMetrics.density
         val workspaceDir = File(filesDir, "workspace")
+        val currentFile = openTabs.getOrNull(activeTabIndex)?.localFile
+        WorkspaceSymbolIndex.rebuildAsync(workspaceDir, currentFile)
         if (!workspaceDir.exists()) return
 
         val files = workspaceDir.listFiles()
@@ -713,12 +730,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        autocomplete.dismiss()
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.hideSoftInputFromWindow(editorView.windowToken, 0)
     }
 
     override fun onDestroy() {
         isDestroyedActivity = true
+        autocomplete.cleanup()
         termuxPollRunnable?.let { mainHandler.removeCallbacks(it) }
         statusClearRunnable?.let { mainHandler.removeCallbacks(it) }
         mainHandler.removeCallbacksAndMessages(null)
