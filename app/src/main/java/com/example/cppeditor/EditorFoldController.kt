@@ -136,7 +136,7 @@ class EditorFoldController(
         onBeforeLayoutReset()
         setSuppressWatcher(true)
         try {
-            editText.setText(editable, EditText.BufferType.EDITABLE)
+            editText.setText(editable, android.widget.TextView.BufferType.EDITABLE)
             editText.setSelection(selStart, selEnd)
         } finally {
             setSuppressWatcher(false)
