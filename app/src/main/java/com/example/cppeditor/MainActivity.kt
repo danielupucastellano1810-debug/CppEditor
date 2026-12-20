@@ -499,10 +499,10 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)
-                ).apply { rightMargin = dp(6) }
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(35)
+                ).apply { rightMargin = dp(4) }
                 setBackgroundResource(if (selected) R.drawable.bg_tab_active else R.drawable.bg_tab_inactive)
-                setPadding(dp(10), 0, dp(6), 0)
+                setPadding(dp(10), 0, dp(6), dp(2))
                 setOnClickListener {
                     if (tab.key != activeTabKey) {
                         openOrSwitchTab(tab.key, tab.name, tab.file, tab.content)
