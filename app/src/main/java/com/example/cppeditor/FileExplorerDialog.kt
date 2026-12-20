@@ -17,15 +17,6 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 
-/**
- * Explorador SAF tipo Obsidian.
- * - Persiste permisos de árbol y guarda la última treeUri en SharedPreferences.
- * - Renderiza carpetas/archivos compatibles con íconos vectoriales.
- * - Toque en carpeta: abrirla. Toque en archivo: abrirlo.
- * - Pulsación larga en carpeta: crear subcarpeta, renombrar, eliminar (recursivo).
- * - Pulsación larga en archivo: renombrar, eliminar.
- * - Crear archivo/carpeta desde la barra inferior (MainActivity).
- */
 class FileExplorerDialog(
     private val context: Context,
     private val onFileSelected: (DocumentFile, String) -> Unit
@@ -85,7 +76,7 @@ class FileExplorerDialog(
                 isEnabled = false
                 textSize = 11f
                 isAllCaps = false
-                setTextColor(Color.parseColor("#666666"))
+                setTextColor(Color.parseColor("#737B8A"))
                 setBackgroundColor(Color.TRANSPARENT)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(34)
@@ -118,7 +109,7 @@ class FileExplorerDialog(
                 isEnabled = false
                 textSize = 10f
                 isAllCaps = false
-                setTextColor(Color.parseColor("#666666"))
+                setTextColor(Color.parseColor("#737B8A"))
                 setBackgroundColor(Color.TRANSPARENT)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(30)
@@ -129,8 +120,12 @@ class FileExplorerDialog(
         }
 
         for (file in children) {
-            val icon = if (file.isDirectory) R.drawable.ic_folder else R.drawable.ic_file
             val label = file.name ?: "?"
+            val icon = when {
+                file.isDirectory -> R.drawable.ic_folder
+                isCppFile(label) -> R.drawable.ic_cpp
+                else -> R.drawable.ic_file
+            }
             container.addView(
                 makeButton(label, icon, {
                     if (file.isDirectory) {
@@ -145,6 +140,10 @@ class FileExplorerDialog(
                 })
             )
         }
+    }
+
+    private fun isCppFile(name: String): Boolean {
+        return cppExtensions.any { name.endsWith(it, ignoreCase = true) }
     }
 
     private fun showFolderMenu(folder: DocumentFile) {
@@ -301,7 +300,7 @@ class FileExplorerDialog(
             textSize = 12f
             isAllCaps = false
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            setTextColor(Color.parseColor("#E6E6E6"))
+            setTextColor(Color.parseColor("#E6E8EC"))
             setBackgroundResource(R.drawable.bg_button)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(36)
@@ -324,11 +323,11 @@ class FileExplorerDialog(
         private const val PREFS_NAME = "cpp_editor_prefs"
         private const val KEY_TREE_URI = "last_tree_uri"
 
-        private val allowedExtensions = listOf(
+        private val cppExtensions = listOf(
             ".cpp", ".cc", ".cxx", ".c++",
-            ".h", ".hpp", ".hh", ".hxx",
-            ".c", ".txt"
+            ".h", ".hpp", ".hh", ".hxx", ".c"
         )
+        private val allowedExtensions = cppExtensions + ".txt"
         private val allowedNames = listOf("CMakeLists.txt")
 
         private fun saveTreeUri(context: Context, uri: Uri) {
