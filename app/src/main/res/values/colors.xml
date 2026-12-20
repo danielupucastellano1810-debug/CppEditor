@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_dark">#14161A</color>
-    <color name="bg_editor">#1E1E1E</color>
-    <color name="bg_surface">#23272E</color>
-    <color name="bg_surface_alt">#2C313A</color>
-    <color name="bg_console">#181A1E</color>
-    <color name="border_subtle">#353B45</color>
-    <color name="text_primary">#E6E6E6</color>
-    <color name="text_secondary">#B5B5B5</color>
-    <color name="text_muted">#858585</color>
-    <color name="accent_blue">#1E90FF</color>
-    <color name="accent_blue_light">#38A3FF</color>
-    <color name="accent_cyan">#4FC1FF</color>
+    <color name="bg_dark">#121316</color>
+    <color name="bg_editor">#121316</color>
+    <color name="bg_surface">#1B1E24</color>
+    <color name="bg_surface_alt">#232832</color>
+    <color name="bg_console">#0E1013</color>
+    <color name="border_subtle">#2E3542</color>
+    <color name="text_primary">#E6E8EC</color>
+    <color name="text_secondary">#A6AEBC</color>
+    <color name="text_muted">#737B8A</color>
+    <color name="accent_blue">#4FB3C8</color>
+    <color name="accent_blue_light">#69C7DA</color>
+    <color name="accent_cyan">#4FB3C8</color>
 </resources>
