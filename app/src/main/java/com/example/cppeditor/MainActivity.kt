@@ -88,7 +88,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: SecurityException) {
                 }
                 currentTreeUri = uri
-                FileExplorerDialog.saveTreeUri(this, uri)
+                saveTreeUriPref(uri)
                 refreshExplorer()
             }
         }
@@ -96,8 +96,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-
-        NativeBridge.init()
 
         drawerLayout = findViewById(R.id.drawerLayout)
         editorView = findViewById(R.id.editorView)
@@ -122,7 +120,7 @@ class MainActivity : AppCompatActivity() {
         setupButtons()
         setupBackHandler()
 
-        currentTreeUri = FileExplorerDialog.getSavedTreeUri(this)
+        currentTreeUri = getSavedTreeUriPref()
         if (currentTreeUri != null) {
             refreshExplorer()
         }
@@ -133,6 +131,19 @@ class MainActivity : AppCompatActivity() {
         refreshTermuxStatus()
         startTermuxPolling()
         updateStatusBar()
+    }
+
+    private fun saveTreeUriPref(uri: Uri) {
+        getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("tree_uri", uri.toString())
+            .apply()
+    }
+
+    private fun getSavedTreeUriPref(): Uri? {
+        val raw = getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
+            .getString("tree_uri", null)
+        return raw?.let { Uri.parse(it) }
     }
 
     private fun setupQuickBar() {
@@ -391,20 +402,18 @@ class MainActivity : AppCompatActivity() {
                     (6 * density).toInt()
                 )
                 setBackgroundResource(if (isActive) R.drawable.bg_tab_active else R.drawable.bg_tab_inactive)
-                val lp = LinearLayout.LayoutParams(
+                layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 ).apply {
                     rightMargin = (4 * density).toInt()
                 }
-                layoutParams = lp
                 setOnClickListener { switchToTab(index) }
             }
 
             val icon = ImageView(this).apply {
                 setImageResource(R.drawable.ic_cpp)
-                val lp = LinearLayout.LayoutParams((16 * density).toInt(), (16 * density).toInt())
-                layoutParams = lp
+                layoutParams = LinearLayout.LayoutParams((16 * density).toInt(), (16 * density).toInt())
             }
 
             val title = TextView(this).apply {
@@ -453,8 +462,7 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Error al guardar", Toast.LENGTH_SHORT).show()
             }
         } else {
-            val dir = File(filesDir, "workspace")
-            dir.mkdirs()
+            val dir = File(filesDir, "workspace").apply { mkdirs() }
             val target = File(dir, tab.title)
             runCatching {
                 target.writeText(content)
@@ -511,8 +519,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Crear") { _, _ ->
                 val name = input.text?.toString()?.trim().orEmpty()
                 if (name.isEmpty()) return@setPositiveButton
-                val dir = File(filesDir, "workspace/$name")
-                dir.mkdirs()
+                File(filesDir, "workspace/$name").mkdirs()
                 refreshExplorer()
             }
             .setNegativeButton("Cancelar", null)
@@ -525,7 +532,8 @@ class MainActivity : AppCompatActivity() {
         val workspaceDir = File(filesDir, "workspace")
         if (!workspaceDir.exists()) return
 
-        val files = workspaceDir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+        val files = workspaceDir.listFiles()
+            ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
             ?: emptyList()
 
         files.forEach { file ->
@@ -626,7 +634,8 @@ class MainActivity : AppCompatActivity() {
 
         val activeTab = openTabs.getOrNull(activeTabIndex)
         val targetFile = activeTab?.localFile ?: File(filesDir, "workspace/${activeTab?.title ?: "main.cpp"}")
-        val cmd = "cd \"${targetFile.parentFile?.absolutePath ?: "/sdcard"}\" && g++ -std=c++17 -Wall -Wextra \"${targetFile.name}\" -o app_out && ./app_out"
+        val parentPath = targetFile.parentFile?.absolutePath ?: File(filesDir, "workspace").absolutePath
+        val cmd = "cd \"$parentPath\" && g++ -std=c++17 -Wall -Wextra \"${targetFile.name}\" -o app_out && ./app_out"
 
         lastConsoleCommand = cmd
         isCompiling = true
