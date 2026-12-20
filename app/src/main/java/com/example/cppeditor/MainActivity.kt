@@ -31,6 +31,7 @@ import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.example.cppeditor.QuickBarAdapter.QuickAction
 import java.io.File
 import java.util.Locale
 
@@ -40,7 +41,7 @@ class MainActivity : AppCompatActivity() {
         val key: String,
         val title: String,
         val uri: Uri?,
-        val localFile: File?,
+        var localFile: File?,
         var content: String,
         var modified: Boolean = false,
         var cursorPos: Int = 0
@@ -148,14 +149,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupQuickBar() {
         val items = listOf(
-            QuickAction("Tab", "TAB"),
-            QuickAction("←", "LEFT"),
-            QuickAction("↶", "UNDO"),
-            QuickAction("↷", "REDO"),
-            QuickAction("⧉", "DUP"),
-            QuickAction("↑", "UP"),
-            QuickAction("↓", "DOWN"),
-            QuickAction("{}", "BRACE")
+            QuickAction("TAB", "Tab"),
+            QuickAction("LEFT", "←"),
+            QuickAction("UNDO", "↶"),
+            QuickAction("REDO", "↷"),
+            QuickAction("DUP", "⧉"),
+            QuickAction("UP", "↑"),
+            QuickAction("DOWN", "↓"),
+            QuickAction("BRACE", "{}")
         )
         quickBar.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         quickBar.adapter = QuickBarAdapter(items) { action ->
@@ -449,15 +450,15 @@ class MainActivity : AppCompatActivity() {
         val content = editorView.text?.toString() ?: ""
         tab.content = content
 
-        val localFile = tab.localFile
-        if (localFile != null) {
+        val existingFile = tab.localFile
+        if (existingFile != null) {
             runCatching {
-                localFile.parentFile?.mkdirs()
-                localFile.writeText(content)
+                existingFile.parentFile?.mkdirs()
+                existingFile.writeText(content)
                 tab.modified = false
                 tvModifiedIndicator.visibility = View.INVISIBLE
                 refreshTabs()
-                Toast.makeText(this, "Guardado: ${localFile.name}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Guardado: ${existingFile.name}", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 Toast.makeText(this, "Error al guardar", Toast.LENGTH_SHORT).show()
             }
