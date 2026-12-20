@@ -16,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.ListPopupWindow
 import android.widget.TextView
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 class EditorAutocomplete(
@@ -32,6 +33,7 @@ class EditorAutocomplete(
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingRunnable: Runnable? = null
+    private val requestGeneration = AtomicInteger(0)
     private val items = ArrayList<Item>()
 
     private val popup = ListPopupWindow(context).apply {
@@ -46,6 +48,7 @@ class EditorAutocomplete(
             }
         )
         isModal = false
+        inputMethodMode = ListPopupWindow.INPUT_METHOD_NEEDED
     }
 
     private val adapter = object : ArrayAdapter<Item>(context, 0, items) {
@@ -83,12 +86,14 @@ class EditorAutocomplete(
 
     fun scheduleUpdate() {
         pendingRunnable?.let { mainHandler.removeCallbacks(it) }
-        val r = Runnable { querySuggestions() }
+        val gen = requestGeneration.incrementAndGet()
+        val r = Runnable { querySuggestions(gen) }
         pendingRunnable = r
         mainHandler.postDelayed(r, 90L)
     }
 
     fun dismiss() {
+        requestGeneration.incrementAndGet()
         pendingRunnable?.let { mainHandler.removeCallbacks(it) }
         if (popup.isShowing) popup.dismiss()
     }
@@ -99,16 +104,19 @@ class EditorAutocomplete(
         executor.shutdownNow()
     }
 
-    private fun querySuggestions() {
+    private fun querySuggestions(gen: Int) {
+        if (gen != requestGeneration.get()) return
         val text = editor.text?.toString().orEmpty()
         val cursor = editor.selectionStart.coerceIn(0, text.length)
-        if (cursor == 0) {
-            mainHandler.post { dismiss() }
+        if (cursor == 0 || !editor.hasFocus() || editor.windowToken == null) {
+            mainHandler.post { if (gen == requestGeneration.get()) dismiss() }
             return
         }
 
         val external = WorkspaceSymbolIndex.symbols().toTypedArray()
         executor.execute {
+            if (gen != requestGeneration.get()) return@execute
+
             val raw = runCatching {
                 NativeBridge.nativeSuggestWithExternal(text, cursor, external)
             }.getOrNull()
@@ -130,21 +138,39 @@ class EditorAutocomplete(
             }
 
             mainHandler.post {
+                if (gen != requestGeneration.get()) return@post
+                val currentText = editor.text?.toString().orEmpty()
+                val currentCursor = editor.selectionStart.coerceIn(0, currentText.length)
+                if (currentCursor != cursor || currentText != text) return@post
+
                 items.clear()
                 items.addAll(parsed.take(12))
                 adapter.notifyDataSetChanged()
                 if (items.isEmpty()) {
                     dismiss()
                 } else {
-                    val rowH = dp(32)
-                    val visibleRows = items.size.coerceAtMost(6)
-                    popup.width = dp(280).coerceAtMost((editor.width - dp(16)).coerceAtLeast(dp(180)))
-                    popup.height = (visibleRows * rowH) + dp(8)
-                    popup.horizontalOffset = estimateCursorXOffset(text, cursor)
-                    popup.verticalOffset = estimateCursorYOffset(cursor, rowH)
-                    popup.show()
+                    showAtCursor(currentCursor)
                 }
             }
+        }
+    }
+
+    private fun showAtCursor(cursor: Int) {
+        if (editor.width <= 0 || editor.height <= 0 || editor.windowToken == null) return
+        val rowH = dp(32)
+        val visibleRows = items.size.coerceAtMost(6)
+        val popupWidth = dp(280).coerceAtMost((editor.width - dp(16)).coerceAtLeast(dp(180)))
+        val popupHeight = (visibleRows * rowH) + dp(8)
+
+        popup.width = popupWidth
+        popup.height = popupHeight
+        popup.horizontalOffset = computeHorizontalOffset(cursor, popupWidth)
+        popup.verticalOffset = computeVerticalOffset(cursor, popupHeight)
+
+        if (popup.isShowing) {
+            popup.show()
+        } else {
+            popup.show()
         }
     }
 
@@ -235,25 +261,27 @@ class EditorAutocomplete(
         editable.replace(start, cursor, item.insertText)
     }
 
-    private fun estimateCursorXOffset(text: String, cursor: Int): Int {
-        val lineStart = text.lastIndexOf('\n', (cursor - 1).coerceAtLeast(0))
-            .let { if (it == -1) 0 else it + 1 }
-        val linePrefix = text.substring(lineStart, cursor)
-        val measured = (editor.paddingLeft + editor.paint.measureText(linePrefix) - editor.scrollX).toInt()
-        val maxOffset = (editor.width - popup.width - dp(8)).coerceAtLeast(0)
-        return measured.coerceIn(0, maxOffset)
+    private fun computeHorizontalOffset(cursor: Int, popupWidth: Int): Int {
+        val layout = editor.layout ?: return editor.paddingLeft
+        val xInEditor = editor.paddingLeft + layout.getPrimaryHorizontal(cursor) - editor.scrollX
+        val maxOffset = (editor.width - popupWidth - dp(8)).coerceAtLeast(0)
+        return xInEditor.roundToInt().coerceIn(0, maxOffset)
     }
 
-    private fun estimateCursorYOffset(cursor: Int, rowH: Int): Int {
-        val layout = editor.layout ?: return 0
+    private fun computeVerticalOffset(cursor: Int, popupHeight: Int): Int {
+        val layout = editor.layout ?: return dp(2)
         val line = layout.getLineForOffset(cursor.coerceIn(0, editor.text?.length ?: 0))
-        val lineBottom = editor.paddingTop + layout.getLineBottom(line) - editor.scrollY
-        val popupH = (items.size.coerceAtMost(6) * rowH) + dp(8)
-        val spaceBelow = editor.height - lineBottom
-        return if (spaceBelow < popupH && lineBottom > popupH) {
-            -(popupH + (layout.getLineBottom(line) - layout.getLineTop(line)) + dp(6))
+        val lineTopInEditor = editor.paddingTop + layout.getLineTop(line) - editor.scrollY
+        val lineBottomInEditor = editor.paddingTop + layout.getLineBottom(line) - editor.scrollY
+
+        // ListPopupWindow ancla por defecto en la base de `editor` (editor.height).
+        val offsetBelow = (lineBottomInEditor - editor.height) + dp(2)
+        val spaceBelow = editor.height - lineBottomInEditor
+
+        return if (spaceBelow < popupHeight && lineTopInEditor > popupHeight) {
+            (lineTopInEditor - editor.height) - popupHeight - dp(4)
         } else {
-            dp(2)
+            offsetBelow
         }
     }
 
