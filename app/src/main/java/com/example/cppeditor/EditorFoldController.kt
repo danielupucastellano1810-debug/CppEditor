@@ -1,0 +1,317 @@
+package com.example.cppeditor
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.text.Editable
+import android.text.Layout
+import android.text.Spanned
+import android.text.style.LineHeightSpan
+import android.text.style.ReplacementSpan
+import android.widget.EditText
+
+class EditorFoldController(
+    private val editText: EditText,
+    private val setSuppressWatcher: (Boolean) -> Unit
+) {
+    private val foldMap = HashMap<Int, Int>()
+    private val collapsedFoldStarts = HashSet<Int>()
+    private val hiddenLines = HashSet<Int>()
+
+    private val foldPillBgColor = Color.parseColor("#2A313C")
+    private val foldPillTextColor = Color.parseColor("#9CDCFE")
+    private val foldPillBorderColor = Color.parseColor("#3E4A59")
+
+    fun clear() {
+        foldMap.clear()
+        collapsedFoldStarts.clear()
+        hiddenLines.clear()
+    }
+
+    fun hasFoldAtLine(lineNumber: Int): Boolean = foldMap.containsKey(lineNumber)
+
+    fun isCollapsed(lineNumber: Int): Boolean = collapsedFoldStarts.contains(lineNumber)
+
+    fun isLineHidden(lineNumber: Int): Boolean = hiddenLines.contains(lineNumber)
+
+    fun computeFoldMap(content: String) {
+        foldMap.clear()
+        val stack = ArrayDeque<Int>()
+        val n = content.length
+        var line = 1
+        var i = 0
+        var inLineComment = false
+        var inBlockComment = false
+        var inString = false
+        var inChar = false
+
+        while (i < n) {
+            val c = content[i]
+            if (inLineComment) {
+                if (c == '\n') {
+                    inLineComment = false
+                    line++
+                }
+                i++
+                continue
+            }
+            if (inBlockComment) {
+                if (c == '*' && i + 1 < n && content[i + 1] == '/') {
+                    inBlockComment = false
+                    i += 2
+                    continue
+                }
+                if (c == '\n') line++
+                i++
+                continue
+            }
+            if (inString) {
+                if (c == '\\' && i + 1 < n) { i += 2; continue }
+                if (c == '\n') { inString = false; line++; i++; continue }
+                if (c == '"') inString = false
+                i++
+                continue
+            }
+            if (inChar) {
+                if (c == '\\' && i + 1 < n) { i += 2; continue }
+                if (c == '\n') { inChar = false; line++; i++; continue }
+                if (c == '\'') inChar = false
+                i++
+                continue
+            }
+            if (c == '/' && i + 1 < n && content[i + 1] == '/') { inLineComment = true; i += 2; continue }
+            if (c == '/' && i + 1 < n && content[i + 1] == '*') { inBlockComment = true; i += 2; continue }
+            if (c == '"') { inString = true; i++; continue }
+            if (c == '\'') { inChar = true; i++; continue }
+
+            if (c == '{') {
+                stack.addLast(line)
+            } else if (c == '}') {
+                if (stack.isNotEmpty()) {
+                    val openLine = stack.removeLast()
+                    if (line > openLine) {
+                        foldMap[openLine] = i
+                    }
+                }
+            }
+            if (c == '\n') line++
+            i++
+        }
+    }
+
+    fun recomputeHiddenLines(content: String) {
+        hiddenLines.clear()
+        if (collapsedFoldStarts.isEmpty()) return
+
+        val validStarts = HashSet<Int>()
+        for (startLine in collapsedFoldStarts) {
+            val endOffset = foldMap[startLine] ?: continue
+            if (endOffset !in content.indices) continue
+            val endLine = lineForOffset(content, endOffset) + 1
+            if (endLine > startLine) {
+                validStarts.add(startLine)
+                for (ln in (startLine + 1)..endLine) {
+                    hiddenLines.add(ln)
+                }
+            }
+        }
+        collapsedFoldStarts.retainAll(validStarts)
+    }
+
+    fun toggleFold(foldStartLine: Int, onBeforeLayoutReset: () -> Unit, onAfterLayoutReset: () -> Unit) {
+        if (!foldMap.containsKey(foldStartLine)) return
+        val wasCollapsed = collapsedFoldStarts.contains(foldStartLine)
+        if (wasCollapsed) {
+            collapsedFoldStarts.remove(foldStartLine)
+        } else {
+            collapsedFoldStarts.add(foldStartLine)
+        }
+
+        val editable = editText.text ?: return
+        recomputeHiddenLines(editable.toString())
+        applyFoldSpans(editable)
+
+        val selStart = editText.selectionStart.coerceIn(0, editable.length)
+        val selEnd = editText.selectionEnd.coerceIn(selStart, editable.length)
+        onBeforeLayoutReset()
+        setSuppressWatcher(true)
+        try {
+            editText.setText(editable, EditText.BufferType.EDITABLE)
+            editText.setSelection(selStart, selEnd)
+        } finally {
+            setSuppressWatcher(false)
+        }
+        editText.text?.let { applyFoldSpans(it) }
+        onAfterLayoutReset()
+        editText.requestLayout()
+        editText.invalidate()
+    }
+
+    fun applyFoldSpans(editable: Editable) {
+        val layout = editText.layout ?: return
+        val content = editable.toString()
+
+        setSuppressWatcher(true)
+        try {
+            for (span in editable.getSpans(0, editable.length, FoldCollapseSpan::class.java)) {
+                editable.removeSpan(span)
+            }
+            for (span in editable.getSpans(0, editable.length, FoldZeroHeightSpan::class.java)) {
+                editable.removeSpan(span)
+            }
+
+            if (collapsedFoldStarts.isEmpty()) return
+
+            for (startLine in collapsedFoldStarts) {
+                val endOffset = foldMap[startLine] ?: continue
+                if (endOffset !in content.indices) continue
+                val startIdx = (startLine - 1).coerceIn(0, layout.lineCount - 1)
+                val endIdx = lineForOffset(content, endOffset).coerceIn(startIdx, layout.lineCount - 1)
+                if (endIdx <= startIdx) continue
+
+                val lineStartOffset = layout.getLineStart(startIdx)
+                val lineEndOffset = layout.getLineEnd(startIdx)
+                val lineText = content.substring(lineStartOffset, lineEndOffset)
+                val braceRel = lineText.indexOf('{')
+                val pillStart = if (braceRel >= 0) {
+                    (lineStartOffset + braceRel + 1).coerceAtMost(endOffset)
+                } else {
+                    lineEndOffset.coerceAtMost(endOffset)
+                }
+                val pillEnd = (endOffset + 1).coerceAtMost(editable.length)
+                if (pillStart < pillEnd) {
+                    val hiddenCount = (endIdx - startIdx).coerceAtLeast(1)
+                    editable.setSpan(
+                        FoldCollapseSpan(
+                            label = " … } · $hiddenCount",
+                            bgColor = foldPillBgColor,
+                            borderColor = foldPillBorderColor,
+                            textColor = foldPillTextColor
+                        ),
+                        pillStart,
+                        pillEnd,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+
+                // Oculta las líneas internas (incluyendo la línea de '}') sin tocar el texto real.
+                val hideStart = layout.getLineStart(startIdx + 1)
+                val hideEnd = layout.getLineEnd(endIdx)
+                if (hideStart < hideEnd) {
+                    editable.setSpan(
+                        FoldZeroHeightSpan(),
+                        hideStart,
+                        hideEnd,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+        } finally {
+            setSuppressWatcher(false)
+        }
+    }
+
+    fun drawGutterFoldMarkers(
+        canvas: Canvas,
+        layout: Layout,
+        firstVisible: Int,
+        lastVisible: Int,
+        padTop: Int,
+        scrollYPos: Int,
+        markerCenterX: Float,
+        numberRight: Float,
+        activeLine: Int,
+        normalPaint: Paint,
+        activePaint: Paint,
+        markerPaint: Paint
+    ) {
+        for (line in firstVisible..lastVisible) {
+            val lineNumber = line + 1
+            if (isLineHidden(lineNumber)) continue
+
+            val baseline = (padTop + layout.getLineBaseline(line) - scrollYPos).toFloat()
+            val paint = if (line == activeLine) activePaint else normalPaint
+            canvas.drawText(lineNumber.toString(), numberRight, baseline, paint)
+
+            if (hasFoldAtLine(lineNumber)) {
+                val marker = if (isCollapsed(lineNumber)) "▸" else "▾"
+                canvas.drawText(marker, markerCenterX, baseline, markerPaint)
+            }
+        }
+    }
+
+    private fun lineForOffset(content: String, offset: Int): Int {
+        val safe = offset.coerceIn(0, content.length)
+        var line = 0
+        for (i in 0 until safe) {
+            if (content[i] == '\n') line++
+        }
+        return line
+    }
+
+    private class FoldZeroHeightSpan : LineHeightSpan {
+        override fun chooseHeight(
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            spanstartv: Int,
+            v: Int,
+            fm: Paint.FontMetricsInt
+        ) {
+            fm.ascent = 0
+            fm.descent = 0
+            fm.top = 0
+            fm.bottom = 0
+            fm.leading = 0
+        }
+    }
+
+    private class FoldCollapseSpan(
+        private val label: String,
+        private val bgColor: Int,
+        private val borderColor: Int,
+        private val textColor: Int
+    ) : ReplacementSpan() {
+        override fun getSize(
+            paint: Paint,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            fm: Paint.FontMetricsInt?
+        ): Int = (paint.measureText(label) + 18f).toInt()
+
+        override fun draw(
+            canvas: Canvas,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            x: Float,
+            top: Int,
+            y: Int,
+            bottom: Int,
+            paint: Paint
+        ) {
+            val width = paint.measureText(label) + 18f
+            val prevColor = paint.color
+            val prevStyle = paint.style
+            val prevStroke = paint.strokeWidth
+
+            paint.color = bgColor
+            paint.style = Paint.Style.FILL
+            canvas.drawRoundRect(x + 4f, top.toFloat() + 3f, x + width - 2f, bottom.toFloat() - 3f, 8f, 8f, paint)
+
+            paint.color = borderColor
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.5f
+            canvas.drawRoundRect(x + 4f, top.toFloat() + 3f, x + width - 2f, bottom.toFloat() - 3f, 8f, 8f, paint)
+
+            paint.color = textColor
+            paint.style = Paint.Style.FILL
+            canvas.drawText(label, x + 11f, y.toFloat(), paint)
+
+            paint.color = prevColor
+            paint.style = prevStyle
+            paint.strokeWidth = prevStroke
+        }
+    }
+}
