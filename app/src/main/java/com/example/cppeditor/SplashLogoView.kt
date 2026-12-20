@@ -1,5 +1,7 @@
 package com.example.cppeditor
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
 import android.animation.ValueAnimator
 import android.content.Context
@@ -19,33 +21,37 @@ class SplashLogoView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
-    private var eyeOpenProgress = 0f      // 0 -> 1 (ojos abriéndose)
-    private var dripProgress = 0f         // 0 -> 1 (cuerpo escurriéndose)
+    private var eyeOpenProgress = 0f
+    private var dripProgress = 0f
     private var animSet: AnimatorSet? = null
 
     private val blueStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1A8FE3")
+        color = Color.parseColor("#1E96F3")
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
 
     private val plusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1A8FE3")
+        color = Color.parseColor("#1E96F3")
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val mouthPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#1E96F3")
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
 
     private val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E2E6EC")
+        color = Color.parseColor("#E6ECF5")
         style = Paint.Style.FILL
     }
 
-    private val pathTopLeft = Path()
-    private val pathTopRight = Path()
-    private val pathBottom = Path()
-    private val pathLeftBracket = Path()
-    private val pathRightBracket = Path()
+    private val pathBody = Path()
     private val pathPlus = Path()
     private val pathMouth = Path()
 
@@ -78,8 +84,8 @@ class SplashLogoView @JvmOverloads constructor(
         val revealNameAnim = ValueAnimator.ofFloat(0f, 1f).apply {
             startDelay = 1360L
             duration = 10L
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
                     onBodyReady()
                 }
             })
@@ -96,91 +102,62 @@ class SplashLogoView @JvmOverloads constructor(
         val size = min(width, height).toFloat()
         if (size <= 0f) return
 
-        val scale = size / 160f
+        val scale = size / 108f
         val offsetX = (width - size) * 0.5f
         val offsetY = (height - size) * 0.5f
 
-        blueStrokePaint.strokeWidth = 8f * scale
-        plusPaint.strokeWidth = 6.5f * scale
+        blueStrokePaint.strokeWidth = 7.4f * scale
+        plusPaint.strokeWidth = 3.5f * scale
+        mouthPaint.strokeWidth = 6.0f * scale
 
         canvas.save()
         canvas.translate(offsetX, offsetY)
         canvas.scale(scale, scale)
 
-        // 1. Ojos abriéndose desde el centro vertical
+        // 1. Ojos rectangulares abriéndose desde el centro vertical
         if (eyeOpenProgress > 0.001f) {
-            val eyeH = 26f * eyeOpenProgress
-            val eyeY = 71f - eyeH * 0.5f
-            canvas.drawRect(56f, eyeY, 68f, eyeY + eyeH, eyePaint)
-            canvas.drawRect(92f, eyeY, 104f, eyeY + eyeH, eyePaint)
+            val eyeH = 11f * eyeOpenProgress
+            val eyeY = 51.7f - eyeH * 0.5f
+            canvas.drawRect(45.2f, eyeY, 50.2f, eyeY + eyeH, eyePaint)
+            canvas.drawRect(57.8f, eyeY, 62.8f, eyeY + eyeH, eyePaint)
         }
 
-        // 2. Partes escurriéndose desde arriba con escalonamiento suave
+        // 2. Cuerpo y detalles escurriéndose con el corte limpio para '++'
         if (dripProgress > 0.001f) {
-            drawDrippingPart(canvas, 0.00f, 0.68f, -44f) {
-                pathTopLeft.reset()
-                pathTopLeft.moveTo(90f, 26f)
-                pathTopLeft.lineTo(46f, 26f)
-                pathTopLeft.cubicTo(34.95f, 26f, 26f, 34.95f, 26f, 46f)
-                pathTopLeft.lineTo(26f, 60f)
-                canvas.drawPath(pathTopLeft, blueStrokePaint)
+            drawDrippingPart(canvas, 0.00f, 0.85f, -26f) {
+                pathBody.reset()
+                pathBody.moveTo(67f, 31.5f)
+                pathBody.lineTo(43.5f, 31.5f)
+                pathBody.cubicTo(35.8f, 31.5f, 31.5f, 35.8f, 31.5f, 43.5f)
+                pathBody.lineTo(31.5f, 47.5f)
+                pathBody.lineTo(24.5f, 54f)
+                pathBody.lineTo(31.5f, 60.5f)
+                pathBody.lineTo(31.5f, 64.5f)
+                pathBody.cubicTo(31.5f, 72.2f, 35.8f, 76.5f, 43.5f, 76.5f)
+                pathBody.lineTo(64.5f, 76.5f)
+                pathBody.cubicTo(72.2f, 76.5f, 76.5f, 72.2f, 76.5f, 64.5f)
+                pathBody.lineTo(76.5f, 60.5f)
+                pathBody.lineTo(83.5f, 54f)
+                pathBody.lineTo(76.5f, 47.5f)
+                pathBody.lineTo(76.5f, 43.5f)
+                canvas.drawPath(pathBody, blueStrokePaint)
             }
 
-            drawDrippingPart(canvas, 0.14f, 0.80f, -56f) {
+            drawDrippingPart(canvas, 0.16f, 0.92f, -32f) {
                 pathPlus.reset()
-                pathPlus.moveTo(104f, 19f); pathPlus.lineTo(104f, 33f)
-                pathPlus.moveTo(97f, 26f); pathPlus.lineTo(111f, 26f)
-                pathPlus.moveTo(125f, 19f); pathPlus.lineTo(125f, 33f)
-                pathPlus.moveTo(118f, 26f); pathPlus.lineTo(132f, 26f)
+                pathPlus.moveTo(71.5f, 27.2f); pathPlus.lineTo(71.5f, 33.8f)
+                pathPlus.moveTo(68.2f, 30.5f); pathPlus.lineTo(74.8f, 30.5f)
+                pathPlus.moveTo(79.2f, 27.2f); pathPlus.lineTo(79.2f, 33.8f)
+                pathPlus.moveTo(75.9f, 30.5f); pathPlus.lineTo(82.5f, 30.5f)
                 canvas.drawPath(pathPlus, plusPaint)
             }
 
-            drawDrippingPart(canvas, 0.10f, 0.76f, -48f) {
-                pathTopRight.reset()
-                pathTopRight.moveTo(134f, 46f)
-                pathTopRight.lineTo(134f, 60f)
-                canvas.drawPath(pathTopRight, blueStrokePaint)
-            }
-
-            drawDrippingPart(canvas, 0.22f, 0.88f, -38f) {
-                pathLeftBracket.reset()
-                pathLeftBracket.moveTo(40f, 62f)
-                pathLeftBracket.lineTo(20f, 80f)
-                pathLeftBracket.lineTo(40f, 98f)
-                canvas.drawPath(pathLeftBracket, blueStrokePaint)
-            }
-
-            drawDrippingPart(canvas, 0.26f, 0.92f, -38f) {
-                pathRightBracket.reset()
-                pathRightBracket.moveTo(120f, 62f)
-                pathRightBracket.lineTo(140f, 80f)
-                pathRightBracket.lineTo(120f, 98f)
-                canvas.drawPath(pathRightBracket, blueStrokePaint)
-            }
-
-            drawDrippingPart(canvas, 0.32f, 1.00f, -34f) {
+            drawDrippingPart(canvas, 0.28f, 1.00f, -20f) {
                 pathMouth.reset()
-                pathMouth.moveTo(52f, 96f)
-                pathMouth.lineTo(52f, 102f)
-                pathMouth.cubicTo(52f, 107.5f, 56.5f, 112f, 62f, 112f)
-                pathMouth.lineTo(73f, 112f)
-                pathMouth.cubicTo(76.5f, 112f, 78.5f, 114.5f, 80f, 119f)
-                pathMouth.cubicTo(81.5f, 114.5f, 83.5f, 112f, 87f, 112f)
-                pathMouth.lineTo(98f, 112f)
-                pathMouth.cubicTo(103.5f, 112f, 108f, 107.5f, 108f, 102f)
-                pathMouth.lineTo(108f, 96f)
-                canvas.drawPath(pathMouth, blueStrokePaint)
-            }
-
-            drawDrippingPart(canvas, 0.28f, 1.00f, -42f) {
-                pathBottom.reset()
-                pathBottom.moveTo(26f, 100f)
-                pathBottom.lineTo(26f, 114f)
-                pathBottom.cubicTo(26f, 125.05f, 34.95f, 134f, 46f, 134f)
-                pathBottom.lineTo(114f, 134f)
-                pathBottom.cubicTo(125.05f, 134f, 134f, 125.05f, 134f, 114f)
-                pathBottom.lineTo(134f, 100f)
-                canvas.drawPath(pathBottom, blueStrokePaint)
+                pathMouth.moveTo(43.2f, 63.2f)
+                pathMouth.cubicTo(45.8f, 69.5f, 51.4f, 69.5f, 54f, 65.2f)
+                pathMouth.cubicTo(56.6f, 69.5f, 62.2f, 69.5f, 64.8f, 63.2f)
+                canvas.drawPath(pathMouth, mouthPaint)
             }
         }
 
@@ -198,11 +175,11 @@ class SplashLogoView @JvmOverloads constructor(
         if (raw <= 0f) return
         val eased = 1f - (1f - raw) * (1f - raw) * (1f - raw)
         val ty = startOffsetY * (1f - eased)
-        val stretchY = 1f + (1f - eased) * 0.28f
+        val stretchY = 1f + (1f - eased) * 0.22f
 
         canvas.save()
         canvas.translate(0f, ty)
-        canvas.scale(1f, stretchY, 80f, 80f)
+        canvas.scale(1f, stretchY, 54f, 54f)
         drawBlock()
         canvas.restore()
     }
