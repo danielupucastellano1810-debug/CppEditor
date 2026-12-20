@@ -22,6 +22,7 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -486,19 +487,21 @@ class MainActivity : AppCompatActivity() {
         if (!::tabContainer.isInitialized) return
         tabContainer.removeAllViews()
 
-        var activeChip: View? = null
+        var activeTabView: View? = null
+        val accentColor = Color.parseColor("#3794FF")
+        val activeBg = Color.parseColor("#1E1E1E")
+        val inactiveBg = Color.parseColor("#252526")
+        val dividerColor = Color.parseColor("#333333")
+
         for (tab in sessionTabs) {
             val selected = tab.key == activeTabKey
             val label = if (tab.modified) "● ${tab.name}" else tab.name
 
-            val chip = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(if (selected) Color.parseColor("#2C313A") else Color.parseColor("#23272E"))
-                setPadding(dp(10), 0, dp(4), 0)
+            val tabSlot = FrameLayout(this).apply {
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)
-                ).apply { setMargins(0, 0, dp(6), 0) }
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)
+                )
+                setBackgroundColor(if (selected) activeBg else inactiveBg)
                 setOnClickListener {
                     if (tab.key != activeTabKey) {
                         openOrSwitchTab(tab.key, tab.name, tab.file, tab.content)
@@ -506,29 +509,58 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setPadding(dp(12), 0, dp(4), 0)
+            }
+
             val title = TextView(this).apply {
                 text = label
-                textSize = 11f
+                textSize = 12f
                 setSingleLine(true)
-                setTextColor(if (selected) Color.parseColor("#E6E6E6") else Color.parseColor("#B5B5B5"))
+                setTextColor(if (selected) Color.parseColor("#E6E6E6") else Color.parseColor("#9DA0A6"))
             }
-            chip.addView(title)
+            row.addView(title)
 
             val close = TextView(this).apply {
                 text = "×"
                 textSize = 14f
                 gravity = Gravity.CENTER
-                setTextColor(Color.parseColor("#B5B5B5"))
-                setPadding(dp(8), 0, dp(6), 0)
+                setTextColor(if (selected) Color.parseColor("#CCCCCC") else Color.parseColor("#858585"))
+                setPadding(dp(8), 0, dp(8), 0)
                 setOnClickListener { closeTab(tab) }
             }
-            chip.addView(close)
+            row.addView(close)
+            tabSlot.addView(row)
 
-            if (selected) activeChip = chip
-            tabContainer.addView(chip)
+            val bottomIndicator = View(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    if (selected) dp(2) else dp(1)
+                ).apply { gravity = Gravity.BOTTOM }
+                setBackgroundColor(if (selected) accentColor else dividerColor)
+            }
+            tabSlot.addView(bottomIndicator)
+
+            val rightSep = View(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    dp(1),
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ).apply { gravity = Gravity.END }
+                setBackgroundColor(dividerColor)
+            }
+            tabSlot.addView(rightSep)
+
+            if (selected) activeTabView = tabSlot
+            tabContainer.addView(tabSlot)
         }
 
-        activeChip?.let { target ->
+        activeTabView?.let { target ->
             editorTabsScroll.post {
                 editorTabsScroll.smoothScrollTo(target.left - dp(8), 0)
             }
