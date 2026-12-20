@@ -17,6 +17,12 @@ object NativeBridge {
     external fun nativeInsertText(position: Int, text: String)
     external fun nativeDeleteRange(start: Int, length: Int)
     external fun nativeLength(): Int
+    external fun nativeSuggest(text: String, cursor: Int): Array<String>?
+    external fun nativeSuggestWithExternal(
+        text: String,
+        cursor: Int,
+        externalSymbols: Array<String>
+    ): Array<String>?
 
     // Envoltorios Kotlin para claridad
     fun setText(text: String) = nativeSetText(text)
@@ -26,4 +32,10 @@ object NativeBridge {
     fun insertText(position: Int, text: String) = nativeInsertText(position, text)
     fun deleteRange(start: Int, length: Int) = nativeDeleteRange(start, length)
     fun length(): Int = nativeLength()
+    fun suggest(text: String, cursor: Int): Array<String>? = nativeSuggest(text, cursor)
+    fun suggestWithExternal(
+        text: String,
+        cursor: Int,
+        externalSymbols: Array<String>
+    ): Array<String>? = nativeSuggestWithExternal(text, cursor, externalSymbols)
 }
