@@ -9,6 +9,7 @@ import android.text.Spanned
 import android.text.style.LineHeightSpan
 import android.text.style.ReplacementSpan
 import android.widget.EditText
+import android.widget.TextView.BufferType
 
 class EditorFoldController(
     private val editText: EditText,
@@ -136,7 +137,7 @@ class EditorFoldController(
         onBeforeLayoutReset()
         setSuppressWatcher(true)
         try {
-            editText.setText(editable, android.widget.TextView.BufferType.EDITABLE)
+            editText.setText(editable, BufferType.EDITABLE)
             editText.setSelection(selStart, selEnd)
         } finally {
             setSuppressWatcher(false)
@@ -194,7 +195,6 @@ class EditorFoldController(
                     )
                 }
 
-                // Oculta las líneas internas (incluyendo la línea de '}') sin tocar el texto real.
                 val hideStart = layout.getLineStart(startIdx + 1)
                 val hideEnd = layout.getLineEnd(endIdx)
                 if (hideStart < hideEnd) {
