@@ -1,172 +1,187 @@
 package com.example.cppeditor
 
-/**
- * Resaltador de sintaxis C++ ligero sin dependencias externas.
- * Recorre el texto en una sola pasada para generar rangos de color estilo VS Code Dark+.
- */
-object CppSyntaxHighlighter {
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.widget.EditText
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.max
+import kotlin.math.min
 
-    data class SyntaxSpan(val start: Int, val end: Int, val color: Int)
+class EditorSyntaxController(
+    private val editText: EditText,
+    private val setSuppressWatcher: (Boolean) -> Unit,
+    private val isDisposed: () -> Boolean,
+    private val postWhileActive: (Long, () -> Unit) -> Unit
+) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val executorLock = Any()
+    private var executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val generation = AtomicInteger(0)
+    private var pendingRunnable: Runnable? = null
 
-    // Colores VS Code Dark+
-    private const val COLOR_COMMENT = 0xFF6A9955.toInt()
-    private const val COLOR_KEYWORD_CONTROL = 0xFFC586C0.toInt()
-    private const val COLOR_KEYWORD_TYPE = 0xFF569CD6.toInt()
-    private const val COLOR_DIRECTIVE = 0xFFC586C0.toInt()
-    private const val COLOR_STRING = 0xFFCE9178.toInt()
-    private const val COLOR_NUMBER = 0xFFB5CEA8.toInt()
-    private const val COLOR_TYPE_IDENT = 0xFF4EC9B0.toInt()
+    private var lastHighlightedText: String? = null
+    private var lastRangeKey: Long = Long.MIN_VALUE
 
-    private val controlKeywords = setOf(
-        "alignas", "alignof", "asm", "break", "case", "catch", "class",
-        "constexpr", "continue", "default", "delete", "do", "else", "enum",
-        "explicit", "export", "extern", "for", "friend", "goto", "if",
-        "inline", "mutable", "namespace", "new", "noexcept", "operator",
-        "private", "protected", "public", "return", "sizeof", "static_assert",
-        "struct", "switch", "template", "this", "thread_local", "throw",
-        "try", "typedef", "typeid", "typename", "union", "using", "virtual",
-        "while"
-    )
-
-    private val typeKeywords = setOf(
-        "auto", "bool", "char", "char8_t", "char16_t", "char32_t", "const",
-        "const_cast", "decltype", "double", "dynamic_cast", "false", "float",
-        "int", "long", "nullptr", "register", "reinterpret_cast", "short",
-        "signed", "static", "static_cast", "true", "unsigned", "void",
-        "volatile", "wchar_t"
-    )
-
-    private val knownTypes = setOf(
-        "std", "string", "string_view", "vector", "array", "map", "unordered_map",
-        "set", "unordered_set", "pair", "tuple", "size_t", "ptrdiff_t",
-        "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t",
-        "uint32_t", "uint64_t", "shared_ptr", "unique_ptr", "weak_ptr",
-        "cout", "cin", "cerr", "endl", "ostream", "istream"
-    )
-
-    fun computeSpans(text: String): List<SyntaxSpan> {
-        val spans = ArrayList<SyntaxSpan>(64)
-        val n = text.length
-        var i = 0
-
-        while (i < n) {
-            val c = text[i]
-
-            // Comentario de línea //
-            if (c == '/' && i + 1 < n && text[i + 1] == '/') {
-                val start = i
-                i += 2
-                while (i < n && text[i] != '\n') i++
-                spans.add(SyntaxSpan(start, i, COLOR_COMMENT))
-                continue
-            }
-
-            // Comentario de bloque /* ... */
-            if (c == '/' && i + 1 < n && text[i + 1] == '*') {
-                val start = i
-                i += 2
-                while (i + 1 < n && !(text[i] == '*' && text[i + 1] == '/')) i++
-                i = if (i + 1 < n) i + 2 else n
-                spans.add(SyntaxSpan(start, i, COLOR_COMMENT))
-                continue
-            }
-
-            // Directiva de preprocesador (#include, #define, ...)
-            if (c == '#' && isLineDirectiveStart(text, i)) {
-                val hashPos = i
-                i++
-                while (i < n && (text[i] == ' ' || text[i] == '\t')) i++
-                val kwStart = i
-                while (i < n && (text[i].isLetterOrDigit() || text[i] == '_')) i++
-                if (i > kwStart) {
-                    spans.add(SyntaxSpan(hashPos, i, COLOR_DIRECTIVE))
-                }
-                // Continuar escaneando el resto de la línea (por si hay <header> o comentario)
-                continue
-            }
-
-            // Literal de cadena "..."
-            if (c == '"') {
-                val start = i
-                i++
-                while (i < n) {
-                    if (text[i] == '\\' && i + 1 < n) {
-                        i += 2
-                        continue
-                    }
-                    if (text[i] == '"' || text[i] == '\n') {
-                        if (text[i] == '"') i++
-                        break
-                    }
-                    i++
-                }
-                spans.add(SyntaxSpan(start, i, COLOR_STRING))
-                continue
-            }
-
-            // Literal de carácter '...'
-            if (c == '\'') {
-                val start = i
-                i++
-                while (i < n) {
-                    if (text[i] == '\\' && i + 1 < n) {
-                        i += 2
-                        continue
-                    }
-                    if (text[i] == '\'' || text[i] == '\n') {
-                        if (text[i] == '\'') i++
-                        break
-                    }
-                    i++
-                }
-                spans.add(SyntaxSpan(start, i, COLOR_STRING))
-                continue
-            }
-
-            // Números
-            if (c.isDigit()) {
-                val start = i
-                i++
-                while (i < n && (text[i].isLetterOrDigit() || text[i] == '.' || text[i] == '_')) {
-                    i++
-                }
-                spans.add(SyntaxSpan(start, i, COLOR_NUMBER))
-                continue
-            }
-
-            // Identificadores / palabras clave
-            if (c.isLetter() || c == '_') {
-                val start = i
-                i++
-                while (i < n && (text[i].isLetterOrDigit() || text[i] == '_')) {
-                    i++
-                }
-                val word = text.substring(start, i)
-                val color = when {
-                    controlKeywords.contains(word) -> COLOR_KEYWORD_CONTROL
-                    typeKeywords.contains(word) -> COLOR_KEYWORD_TYPE
-                    knownTypes.contains(word) -> COLOR_TYPE_IDENT
-                    else -> 0
-                }
-                if (color != 0) {
-                    spans.add(SyntaxSpan(start, i, color))
-                }
-                continue
-            }
-
-            i++
-        }
-        return spans
+    fun schedule(delayMs: Long = 90L) {
+        if (isDisposed()) return
+        pendingRunnable?.let { handler.removeCallbacks(it) }
+        val r = Runnable { applyAsync() }
+        pendingRunnable = r
+        handler.postDelayed(r, delayMs)
     }
 
-    private fun isLineDirectiveStart(text: String, pos: Int): Boolean {
-        var j = pos - 1
-        while (j >= 0 && text[j] != '\n') {
-            if (text[j] != ' ' && text[j] != '\t' && text[j] != '\r') {
-                return false
+    fun onAttached() {
+        if (isDisposed()) return
+        synchronized(executorLock) {
+            if (executor.isShutdown || executor.isTerminated) {
+                executor = Executors.newSingleThreadExecutor()
             }
-            j--
         }
-        return true
+    }
+
+    fun invalidateCache() {
+        lastHighlightedText = null
+        lastRangeKey = Long.MIN_VALUE
+    }
+
+    fun cleanup() {
+        generation.incrementAndGet()
+        pendingRunnable?.let { handler.removeCallbacks(it) }
+        pendingRunnable = null
+        handler.removeCallbacksAndMessages(null)
+        invalidateCache()
+        synchronized(executorLock) {
+            if (!executor.isShutdown) executor.shutdownNow()
+        }
+    }
+
+    private fun applyAsync() {
+        if (isDisposed()) return
+        val editable = editText.text ?: return
+        val snapshot = editable.toString()
+        val gen = generation.incrementAndGet()
+        onAttached()
+
+        val exec = synchronized(executorLock) { executor }
+        if (exec.isShutdown) return
+
+        if (snapshot.length > LARGE_FILE_THRESHOLD) {
+            val layout = editText.layout ?: return
+            val lineCount = layout.lineCount
+            if (lineCount <= 0) return
+
+            val firstVisible = layout.getLineForVertical(max(0, editText.scrollY))
+            val lastVisible = layout.getLineForVertical(
+                min(layout.height, editText.scrollY + editText.height)
+            )
+            val startLine = max(0, firstVisible - VISIBLE_MARGIN_LINES)
+            val endLine = min(lineCount - 1, lastVisible + VISIBLE_MARGIN_LINES)
+            val startOffset = layout.getLineStart(startLine).coerceIn(0, snapshot.length)
+            val endOffset = layout.getLineEnd(endLine).coerceIn(startOffset, snapshot.length)
+
+            val rangeKey = (startOffset.toLong() shl 32) xor (endOffset.toLong() and 0xFFFFFFFFL)
+            if (snapshot == lastHighlightedText && rangeKey == lastRangeKey) return
+
+            // Retroceder un poco para no romper comentarios /* */ o strings cercanos al borde
+            val contextStart = max(0, startOffset - CONTEXT_LOOKBACK_CHARS)
+            val slice = snapshot.substring(contextStart, endOffset)
+            val trimOffset = startOffset - contextStart
+
+            exec.execute {
+                val spans = CppSyntaxHighlighter.computeSpans(slice)
+                postWhileActive(0L) {
+                    if (isDisposed() || gen != generation.get()) return@postWhileActive
+                    val current = editText.text ?: return@postWhileActive
+                    if (current.toString() != snapshot) return@postWhileActive
+                    applyRange(current, spans, contextStart, trimOffset, startOffset, endOffset)
+                    lastHighlightedText = snapshot
+                    lastRangeKey = rangeKey
+                }
+            }
+        } else {
+            if (snapshot == lastHighlightedText) return
+
+            exec.execute {
+                val spans = CppSyntaxHighlighter.computeSpans(snapshot)
+                postWhileActive(0L) {
+                    if (isDisposed() || gen != generation.get()) return@postWhileActive
+                    val current = editText.text ?: return@postWhileActive
+                    if (current.toString() != snapshot) return@postWhileActive
+                    applyAll(current, spans)
+                    lastHighlightedText = snapshot
+                    lastRangeKey = Long.MIN_VALUE
+                }
+            }
+        }
+    }
+
+    private fun applyAll(editable: Editable, spans: List<CppSyntaxHighlighter.SyntaxSpan>) {
+        setSuppressWatcher(true)
+        try {
+            val len = editable.length
+            for (span in editable.getSpans(0, len, CppColorSpan::class.java)) {
+                editable.removeSpan(span)
+            }
+            for (s in spans) {
+                val start = s.start.coerceIn(0, len)
+                val end = s.end.coerceIn(start, len)
+                if (start < end) {
+                    editable.setSpan(
+                        CppColorSpan(s.color),
+                        start,
+                        end,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+        } finally {
+            setSuppressWatcher(false)
+        }
+    }
+
+    private fun applyRange(
+        editable: Editable,
+        spans: List<CppSyntaxHighlighter.SyntaxSpan>,
+        sliceBaseOffset: Int,
+        trimOffset: Int,
+        rangeStart: Int,
+        rangeEnd: Int
+    ) {
+        setSuppressWatcher(true)
+        try {
+            val len = editable.length
+            val safeStart = rangeStart.coerceIn(0, len)
+            val safeEnd = rangeEnd.coerceIn(safeStart, len)
+            for (span in editable.getSpans(safeStart, safeEnd, CppColorSpan::class.java)) {
+                editable.removeSpan(span)
+            }
+            for (s in spans) {
+                val absStart = (s.start + sliceBaseOffset).coerceIn(safeStart, safeEnd)
+                val absEnd = (s.end + sliceBaseOffset).coerceIn(absStart, safeEnd)
+                if (absStart < absEnd && s.end >= trimOffset) {
+                    editable.setSpan(
+                        CppColorSpan(s.color),
+                        absStart,
+                        absEnd,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+        } finally {
+            setSuppressWatcher(false)
+        }
+    }
+
+    private class CppColorSpan(color: Int) : ForegroundColorSpan(color)
+
+    companion object {
+        private const val LARGE_FILE_THRESHOLD = 50_000
+        private const val VISIBLE_MARGIN_LINES = 30
+        private const val CONTEXT_LOOKBACK_CHARS = 512
     }
 }
