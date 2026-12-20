@@ -5,37 +5,37 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Contorno principal tipo llave con esquinas redondeadas -->
+    <!-- Contorno principal tipo llave con corte limpio para '++' -->
     <path
         android:fillColor="@android:color/transparent"
-        android:strokeColor="#1D93F0"
-        android:strokeWidth="6.2"
+        android:strokeColor="#1E96F3"
+        android:strokeWidth="7.4"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M66,31 H43 C35.5,31 31,35.5 31,43 V47.5 L24.5,54 L31,60.5 V65 C31,72.5 35.5,77 43,77 H65 C72.5,77 77,72.5 77,65 V60.5 L83.5,54 L77,47.5 V43" />
+        android:pathData="M67,31.5 H43.5 C35.8,31.5 31.5,35.8 31.5,43.5 V47.5 L24.5,54 L31.5,60.5 V64.5 C31.5,72.2 35.8,76.5 43.5,76.5 H64.5 C72.2,76.5 76.5,72.2 76.5,64.5 V60.5 L83.5,54 L76.5,47.5 V43.5" />
 
-    <!-- Dos signos '+' compactos arriba a la derecha, sin chocar con el borde -->
+    <!-- Dos '+' compactos y separados sobre el corte superior -->
     <path
         android:fillColor="@android:color/transparent"
-        android:strokeColor="#1D93F0"
-        android:strokeWidth="3.2"
+        android:strokeColor="#1E96F3"
+        android:strokeWidth="3.5"
         android:strokeLineCap="round"
-        android:pathData="M69.5,27.5 V33.5 M66.5,30.5 H72.5 M77.5,27.5 V33.5 M74.5,30.5 H80.5" />
+        android:pathData="M71.5,27.2 V33.8 M68.2,30.5 H74.8 M79.2,27.2 V33.8 M75.9,30.5 H82.5" />
 
-    <!-- Ojos rectangulares -->
+    <!-- Ojos rectangulares con bordes suaves -->
     <path
-        android:fillColor="#E5E9F0"
-        android:pathData="M44.5,45.5 H49.5 V57.5 H44.5 Z" />
+        android:fillColor="#E6ECF5"
+        android:pathData="M45.2,46.2 H50.2 V57.2 H45.2 Z" />
     <path
-        android:fillColor="#E5E9F0"
-        android:pathData="M58.5,45.5 H63.5 V57.5 H58.5 Z" />
+        android:fillColor="#E6ECF5"
+        android:pathData="M57.8,46.2 H62.8 V57.2 H57.8 Z" />
 
-    <!-- Boca / sonrisa ondulada tipo llave -->
+    <!-- Boca / sonrisa ondulada con pico central marcado -->
     <path
         android:fillColor="@android:color/transparent"
-        android:strokeColor="#1D93F0"
-        android:strokeWidth="5.2"
+        android:strokeColor="#1E96F3"
+        android:strokeWidth="6.0"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M43.5,63.5 C46.5,69 51.5,69.5 54,65.5 C56.5,69.5 61.5,69 64.5,63.5" />
+        android:pathData="M43.2,63.2 C45.8,69.5 51.4,69.5 54,65.2 C56.6,69.5 62.2,69.5 64.8,63.2" />
 </vector>
