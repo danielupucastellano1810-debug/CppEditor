@@ -14,16 +14,16 @@
         <LinearLayout
             android:id="@+id/topBar"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="42dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
             android:background="@color/bg_dark"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp">
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp">
 
             <ImageButton
                 android:id="@+id/btnLeftDrawer"
-                android:layout_width="38dp"
+                android:layout_width="34dp"
                 android:layout_height="match_parent"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_menu"
@@ -34,11 +34,11 @@
             <HorizontalScrollView
                 android:id="@+id/activeTabContainer"
                 android:layout_width="0dp"
-                android:layout_height="34dp"
+                android:layout_height="30dp"
                 android:layout_weight="1"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="2dp"
                 android:layout_marginEnd="6dp"
-                android:background="@drawable/bg_tab_inactive"
+                android:background="@android:color/transparent"
                 android:fillViewport="true"
                 android:scrollbars="none"
                 android:overScrollMode="never">
@@ -48,13 +48,13 @@
                     android:layout_height="match_parent"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="8dp">
+                    android:paddingStart="4dp"
+                    android:paddingEnd="6dp">
 
                     <ImageView
                         android:id="@+id/ivActiveFileIcon"
-                        android:layout_width="16dp"
-                        android:layout_height="16dp"
+                        android:layout_width="21dp"
+                        android:layout_height="21dp"
                         android:src="@drawable/ic_cpp"
                         android:contentDescription="@null" />
 
@@ -62,18 +62,18 @@
                         android:id="@+id/tvActiveFile"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
+                        android:layout_marginStart="7dp"
                         android:singleLine="true"
                         android:ellipsize="middle"
                         android:fontFamily="monospace"
                         android:text="main.cpp"
-                        android:textColor="@color/text_primary"
+                        android:textColor="#C8CFD9"
                         android:textSize="13sp" />
 
                     <ImageView
                         android:id="@+id/tvModifiedIndicator"
-                        android:layout_width="9dp"
-                        android:layout_height="9dp"
+                        android:layout_width="8dp"
+                        android:layout_height="8dp"
                         android:layout_marginStart="6dp"
                         android:src="@drawable/ic_dot"
                         android:visibility="invisible"
@@ -84,40 +84,40 @@
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnSave"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
+                android:layout_height="30dp"
                 android:minWidth="0dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
                 android:background="@drawable/bg_btn_save"
                 android:drawableStart="@drawable/ic_save"
-                android:drawablePadding="6dp"
+                android:drawablePadding="5dp"
                 android:textAllCaps="false"
                 android:focusable="false"
                 android:text="Save"
-                android:textColor="@color/text_primary"
-                android:textSize="12sp" />
+                android:textColor="#B8C0CC"
+                android:textSize="11.5sp" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnCompile"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
+                android:layout_height="30dp"
                 android:layout_marginStart="6dp"
                 android:minWidth="0dp"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingStart="11dp"
+                android:paddingEnd="12dp"
                 android:background="@drawable/bg_btn_compile"
                 android:drawableStart="@drawable/ic_compile"
-                android:drawablePadding="6dp"
+                android:drawablePadding="5dp"
                 android:textAllCaps="false"
                 android:focusable="false"
                 android:text="Compile"
                 android:textColor="#0D1317"
                 android:textStyle="bold"
-                android:textSize="12sp" />
+                android:textSize="11.5sp" />
 
             <ImageButton
                 android:id="@+id/btnRightDrawer"
-                android:layout_width="36dp"
+                android:layout_width="34dp"
                 android:layout_height="match_parent"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_more"
@@ -126,10 +126,15 @@
                 android:focusable="false" />
         </LinearLayout>
 
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#232832" />
+
         <HorizontalScrollView
             android:id="@+id/editorTabsScroll"
             android:layout_width="match_parent"
-            android:layout_height="40dp"
+            android:layout_height="36dp"
             android:background="@color/bg_dark"
             android:paddingStart="8dp"
             android:paddingEnd="8dp"
@@ -141,19 +146,20 @@
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
                 android:orientation="horizontal"
-                android:gravity="center_vertical" />
+                android:gravity="bottom" />
         </HorizontalScrollView>
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="@color/border_subtle" />
+            android:background="#262C37" />
 
         <com.example.cppeditor.EditorView
             android:id="@+id/editorView"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
+            android:background="@color/bg_dark"
             android:gravity="top|start"
             android:inputType="textMultiLine|textNoSuggestions"
             android:scrollbars="vertical|horizontal"
