@@ -31,37 +31,45 @@
                 android:contentDescription="Menú"
                 android:focusable="false" />
 
-            <LinearLayout
+            <HorizontalScrollView
                 android:id="@+id/activeTabContainer"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
                 android:background="@color/bg_editor"
-                android:paddingStart="8dp"
-                android:paddingEnd="6dp">
+                android:fillViewport="true"
+                android:scrollbars="none"
+                android:overScrollMode="never">
 
-                <TextView
-                    android:id="@+id/tvActiveFile"
+                <LinearLayout
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:singleLine="true"
-                    android:ellipsize="middle"
-                    android:fontFamily="monospace"
-                    android:text="main.cpp"
-                    android:textColor="@color/text_primary"
-                    android:textSize="12sp" />
+                    android:layout_height="match_parent"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="6dp">
 
-                <ImageView
-                    android:id="@+id/tvModifiedIndicator"
-                    android:layout_width="10dp"
-                    android:layout_height="10dp"
-                    android:layout_marginStart="6dp"
-                    android:src="@drawable/ic_dot"
-                    android:visibility="invisible"
-                    android:contentDescription="@null" />
-            </LinearLayout>
+                    <TextView
+                        android:id="@+id/tvActiveFile"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:singleLine="true"
+                        android:ellipsize="middle"
+                        android:fontFamily="monospace"
+                        android:text="main.cpp"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+
+                    <ImageView
+                        android:id="@+id/tvModifiedIndicator"
+                        android:layout_width="10dp"
+                        android:layout_height="10dp"
+                        android:layout_marginStart="6dp"
+                        android:src="@drawable/ic_dot"
+                        android:visibility="invisible"
+                        android:contentDescription="@null" />
+                </LinearLayout>
+            </HorizontalScrollView>
 
             <Button
                 android:id="@+id/btnSave"
@@ -239,18 +247,19 @@
             android:textSize="11sp"
             android:textStyle="bold" />
 
-        <ScrollView
+        <HorizontalScrollView
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:layout_marginTop="6dp">
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:scrollbars="none"
+            android:overScrollMode="never">
 
             <LinearLayout
                 android:id="@+id/tabContainer"
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:orientation="vertical" />
-        </ScrollView>
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
     </LinearLayout>
 
     <LinearLayout
