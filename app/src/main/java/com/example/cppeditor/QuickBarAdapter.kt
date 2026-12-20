@@ -1,5 +1,6 @@
 package com.example.cppeditor
 
+import android.graphics.Color
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -7,10 +8,6 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
-/**
- * Adaptador para la barra táctil deslizable inferior.
- * Soporta acciones con texto, con ícono vectorial o ambas.
- */
 class QuickBarAdapter(
     private val actions: List<QuickAction>,
     private val onActionClick: (QuickAction) -> Unit
@@ -37,11 +34,13 @@ class QuickBarAdapter(
         val action = actions[position]
         if (action.iconRes != null) {
             holder.iconView.setImageResource(action.iconRes)
+            holder.iconView.setColorFilter(Color.parseColor("#A6AEBC"))
             holder.iconView.visibility = View.VISIBLE
             holder.textView.visibility = View.GONE
         } else {
             holder.iconView.visibility = View.GONE
             holder.textView.text = action.label
+            holder.textView.setTextColor(Color.parseColor("#E6E8EC"))
             holder.textView.visibility = View.VISIBLE
         }
         holder.itemView.setOnClickListener { onActionClick(action) }
