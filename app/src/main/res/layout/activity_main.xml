@@ -11,6 +11,7 @@
         android:orientation="vertical"
         android:background="@color/bg_dark">
 
+        <!-- AppBar superior -->
         <LinearLayout
             android:id="@+id/topBar"
             android:layout_width="match_parent"
@@ -95,32 +96,28 @@
                 android:textColor="#C4CCD8"
                 android:textSize="11.5sp" />
 
-            <androidx.appcompat.widget.AppCompatButton
+            <!-- Botón Compilar: solo triángulo play -->
+            <ImageButton
                 android:id="@+id/btnCompile"
-                android:layout_width="wrap_content"
+                android:layout_width="42dp"
                 android:layout_height="32dp"
                 android:layout_marginStart="6dp"
-                android:minWidth="0dp"
-                android:paddingStart="11dp"
-                android:paddingEnd="12dp"
                 android:background="@drawable/bg_btn_compile"
-                android:drawableStart="@drawable/ic_compile"
-                android:drawablePadding="5dp"
-                android:textAllCaps="false"
-                android:focusable="false"
-                android:text="Compile"
-                android:textColor="#FFFFFF"
-                android:textStyle="bold"
-                android:textSize="11.5sp" />
+                android:src="@drawable/ic_compile"
+                android:scaleType="centerInside"
+                android:contentDescription="Compilar"
+                android:focusable="false" />
 
+            <!-- Icono de terminal sin fondo -->
             <ImageButton
                 android:id="@+id/btnRightDrawer"
-                android:layout_width="32dp"
+                android:layout_width="36dp"
                 android:layout_height="match_parent"
+                android:layout_marginStart="2dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@drawable/ic_more"
+                android:src="@drawable/ic_terminal"
                 android:scaleType="centerInside"
-                android:contentDescription="Más"
+                android:contentDescription="Terminal"
                 android:focusable="false" />
         </LinearLayout>
 
@@ -129,6 +126,7 @@
             android:layout_height="1dp"
             android:background="@color/border_subtle" />
 
+        <!-- Zona de pestañas conectada con el editor (sin línea divisoria inferior) -->
         <HorizontalScrollView
             android:id="@+id/editorTabsScroll"
             android:layout_width="match_parent"
@@ -141,18 +139,32 @@
             android:overScrollMode="never">
 
             <LinearLayout
-                android:id="@+id/tabContainer"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
                 android:orientation="horizontal"
-                android:gravity="bottom" />
+                android:gravity="bottom">
+
+                <LinearLayout
+                    android:id="@+id/tabContainer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:orientation="horizontal"
+                    android:gravity="bottom" />
+
+                <ImageButton
+                    android:id="@+id/btnNewTabFile"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="6dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:src="@drawable/ic_add_file"
+                    android:scaleType="centerInside"
+                    android:contentDescription="Nuevo archivo"
+                    android:focusable="false" />
+            </LinearLayout>
         </HorizontalScrollView>
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="@color/border_subtle" />
-
+        <!-- Editor -->
         <com.example.cppeditor.EditorView
             android:id="@+id/editorView"
             android:layout_width="match_parent"
@@ -169,6 +181,7 @@
             android:layout_height="1dp"
             android:background="@color/border_subtle" />
 
+        <!-- Barra de estado -->
         <TextView
             android:id="@+id/tvStatusBar"
             android:layout_width="match_parent"
@@ -189,6 +202,7 @@
             android:layout_height="1dp"
             android:background="@color/border_subtle" />
 
+        <!-- Barra rápida -->
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/quickBar"
             android:layout_width="match_parent"
@@ -202,6 +216,7 @@
             android:focusableInTouchMode="false" />
     </LinearLayout>
 
+    <!-- Drawer izquierdo: Explorador -->
     <LinearLayout
         android:id="@+id/leftDrawer"
         android:layout_width="320dp"
@@ -296,6 +311,7 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Drawer derecho: Consola / Termux -->
     <LinearLayout
         android:id="@+id/rightDrawer"
         android:layout_width="320dp"
@@ -481,7 +497,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
                 android:layout_marginEnd="10dp"
-                android:text="12.5sp"
+                android:text="11.0sp"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
 
