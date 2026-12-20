@@ -22,7 +22,6 @@ import android.view.MenuItem
 import android.view.MotionEvent
 import androidx.appcompat.widget.AppCompatEditText
 import kotlin.math.max
-import kotlin.math.min
 
 class EditorView @JvmOverloads constructor(
     context: Context,
@@ -54,23 +53,23 @@ class EditorView @JvmOverloads constructor(
         postWhileActive = { delay, action -> postWhileActive(delay, action) }
     )
 
-    private val editorBgColor = Color.parseColor("#1E1E1E")
-    private val activeLineColor = Color.parseColor("#2A2D2E")
-    private val activeLineAccentColor = Color.parseColor("#007ACC")
-    private val gutterBgColor = Color.parseColor("#1E1E1E")
-    private val gutterBorderColor = Color.parseColor("#333333")
-    private val guideColor = Color.parseColor("#2E2E2E")
-    private val activeGuideColor = Color.parseColor("#555555")
-    private val foldMarkerColor = Color.parseColor("#9CDCFE")
+    private val editorBgColor = Color.parseColor("#121316")
+    private val activeLineColor = Color.parseColor("#1B1F27")
+    private val activeLineAccentColor = Color.parseColor("#4FB3C8")
+    private val gutterBgColor = Color.parseColor("#121316")
+    private val gutterBorderColor = Color.parseColor("#232832")
+    private val guideColor = Color.parseColor("#232832")
+    private val activeGuideColor = Color.parseColor("#4B5565")
+    private val foldMarkerColor = Color.parseColor("#8B95A5")
 
     private val lineNumberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#858585")
+        color = Color.parseColor("#737B8A")
         textSize = spToPx(12f)
         typeface = Typeface.MONOSPACE
         textAlign = Paint.Align.RIGHT
     }
     private val activeLineNumberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E6E6E6")
+        color = Color.parseColor("#E6E8EC")
         textSize = spToPx(12f)
         typeface = Typeface.MONOSPACE
         textAlign = Paint.Align.RIGHT
@@ -123,8 +122,8 @@ class EditorView @JvmOverloads constructor(
 
     init {
         setBackgroundColor(editorBgColor)
-        setTextColor(Color.parseColor("#D4D4D4"))
-        setHintTextColor(Color.parseColor("#666666"))
+        setTextColor(Color.parseColor("#D4D8DF"))
+        setHintTextColor(Color.parseColor("#666D7A"))
         highlightColor = Color.parseColor("#264F78")
         typeface = Typeface.MONOSPACE
         setTextSize(TypedValue.COMPLEX_UNIT_SP, currentTextSizeSp)
