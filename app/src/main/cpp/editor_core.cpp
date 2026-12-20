@@ -25,6 +25,10 @@ bool startsWithAscii(const std::string& s, const std::string& prefix) {
     return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
 }
 
+bool isIdentChar(char ch) {
+    return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_';
+}
+
 std::string formatStdSymbol(
     const std::string& name,
     bool explicitStdPrefix,
@@ -34,6 +38,14 @@ std::string formatStdSymbol(
     if (explicitStdPrefix) return name;
     if (hasUsingStdNamespace || usingStdSymbols.count(name) > 0) return name;
     return "std::" + name;
+}
+
+std::string trimCopy(const std::string& s) {
+    size_t start = 0;
+    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) ++start;
+    size_t end = s.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1]))) --end;
+    return s.substr(start, end - start);
 }
 
 } // namespace
@@ -49,7 +61,6 @@ void EditorCore::rebuildFromString(const std::string& text) {
     while (std::getline(iss, line)) {
         lines_.push_back(line);
     }
-    // Si el texto termina con newline, getline no añade línea vacía final
     if (!text.empty() && text.back() == '\n') {
         lines_.push_back("");
     }
@@ -91,16 +102,15 @@ std::string EditorCore::getLine(int index) const {
 int EditorCore::length() const {
     int total = 0;
     for (const auto& line : lines_) {
-        total += static_cast<int>(line.size()) + 1; // +1 por newline
+        total += static_cast<int>(line.size()) + 1;
     }
     return total > 0 ? total - 1 : 0;
 }
 
 void EditorCore::insertText(int position, const std::string& text) {
-    // Implementación simplificada: reconstruye desde string completo
     std::string current = joinLines();
     if (position < 0) position = 0;
-    if (position > static_cast<int>(current.size())) position = current.size();
+    if (position > static_cast<int>(current.size())) position = static_cast<int>(current.size());
     current.insert(position, text);
     rebuildFromString(current);
 }
@@ -126,12 +136,13 @@ std::vector<std::string> EditorCore::suggest(
     bool hasUsingStdNamespace =
         source.find("using namespace std;") != std::string::npos ||
         source.find("using namespace std ;") != std::string::npos;
+
     std::unordered_set<std::string> usingStdSymbols;
     std::unordered_set<std::string> includedHeaders;
     std::unordered_map<std::string, std::string> varTypes;
     std::unordered_set<std::string> fileSymbols;
 
-    // #include <...>
+    // 1. #include <...> o "..."
     size_t pos = 0;
     while ((pos = source.find("#include", pos)) != std::string::npos) {
         size_t eol = source.find('\n', pos);
@@ -139,31 +150,36 @@ std::vector<std::string> EditorCore::suggest(
         auto lt = line.find('<');
         auto gt = line.find('>', lt == std::string::npos ? 0 : lt + 1);
         if (lt != std::string::npos && gt != std::string::npos) {
-            includedHeaders.insert(line.substr(lt + 1, gt - lt - 1));
+            includedHeaders.insert(trimCopy(line.substr(lt + 1, gt - lt - 1)));
         }
         pos = eol == std::string::npos ? source.size() : eol + 1;
     }
 
-    // using std::simbolo;
+    // 2. using std::simbolo;
     pos = 0;
     while ((pos = source.find("using std::", pos)) != std::string::npos) {
         pos += 11;
         size_t end = pos;
-        while (end < source.size() &&
-               (std::isalnum(static_cast<unsigned char>(source[end])) || source[end] == '_')) {
-            ++end;
-        }
+        while (end < source.size() && isIdentChar(source[end])) ++end;
         if (end > pos) usingStdSymbols.insert(source.substr(pos, end - pos));
         pos = end;
     }
 
-    // Tipos simples de variables locales/globales
-    static const std::vector<std::string> knownTypes = {
-        "vector", "string", "string_view", "array", "map", "unordered_map", "set"
+    // 3. Variables tipadas de librería estándar y primitivas
+    static const std::vector<std::pair<std::string, std::string>> knownContainers = {
+        {"std::vector", "vector"}, {"vector", "vector"},
+        {"std::array", "array"}, {"array", "array"},
+        {"std::string", "string"}, {"string", "string"},
+        {"std::string_view", "string_view"}, {"string_view", "string_view"},
+        {"std::map", "map"}, {"map", "map"},
+        {"std::unordered_map", "unordered_map"}, {"unordered_map", "unordered_map"},
+        {"std::set", "set"}, {"set", "set"}
     };
-    for (const auto& t : knownTypes) {
+    for (const auto& kt : knownContainers) {
+        const std::string& t = kt.first;
         size_t p = 0;
         while ((p = source.find(t, p)) != std::string::npos) {
+            if (p > 0 && isIdentChar(source[p - 1])) { p += t.size(); continue; }
             size_t i = p + t.size();
             if (i < source.size() && source[i] == '<') {
                 int depth = 0;
@@ -177,29 +193,47 @@ std::vector<std::string> EditorCore::suggest(
                 }
             }
             while (i < source.size() && std::isspace(static_cast<unsigned char>(source[i]))) ++i;
-            if (i < source.size() && source[i] == '&') ++i;
+            while (i < source.size() && (source[i] == '&' || source[i] == '*')) ++i;
             while (i < source.size() && std::isspace(static_cast<unsigned char>(source[i]))) ++i;
             size_t startName = i;
-            while (i < source.size() &&
-                   (std::isalnum(static_cast<unsigned char>(source[i])) || source[i] == '_')) {
-                ++i;
-            }
+            while (i < source.size() && isIdentChar(source[i])) ++i;
             if (i > startName) {
-                varTypes[source.substr(startName, i - startName)] = t;
+                varTypes[source.substr(startName, i - startName)] = kt.second;
             }
             p = i;
         }
     }
 
-    // Símbolos del archivo actual
+    static const std::vector<std::string> primTypes = {
+        "int", "long", "short", "float", "double", "char", "bool", "size_t", "auto"
+    };
+    for (const auto& pt : primTypes) {
+        size_t p = 0;
+        while ((p = source.find(pt, p)) != std::string::npos) {
+            if (p > 0 && isIdentChar(source[p - 1])) { p += pt.size(); continue; }
+            size_t i = p + pt.size();
+            if (i < source.size() && isIdentChar(source[i])) { p = i; continue; }
+            while (i < source.size() && std::isspace(static_cast<unsigned char>(source[i]))) ++i;
+            while (i < source.size() && (source[i] == '&' || source[i] == '*')) ++i;
+            while (i < source.size() && std::isspace(static_cast<unsigned char>(source[i]))) ++i;
+            size_t startName = i;
+            while (i < source.size() && isIdentChar(source[i])) ++i;
+            if (i > startName) {
+                std::string name = source.substr(startName, i - startName);
+                if (name != "main" && varTypes.find(name) == varTypes.end()) {
+                    varTypes[name] = pt;
+                }
+            }
+            p = i;
+        }
+    }
+
+    // 4. Símbolos del archivo actual
     size_t i = 0;
     while (i < source.size()) {
         if (std::isalpha(static_cast<unsigned char>(source[i])) || source[i] == '_') {
             size_t s = i++;
-            while (i < source.size() &&
-                   (std::isalnum(static_cast<unsigned char>(source[i])) || source[i] == '_')) {
-                ++i;
-            }
+            while (i < source.size() && isIdentChar(source[i])) ++i;
             std::string sym = source.substr(s, i - s);
             if (sym.size() >= 2) fileSymbols.insert(sym);
         } else {
@@ -207,13 +241,10 @@ std::vector<std::string> EditorCore::suggest(
         }
     }
 
+    // Token actual antes del cursor
     size_t tokEnd = prefixText.size();
     size_t tokStart = tokEnd;
-    while (tokStart > 0 &&
-           (std::isalnum(static_cast<unsigned char>(prefixText[tokStart - 1])) ||
-            prefixText[tokStart - 1] == '_')) {
-        --tokStart;
-    }
+    while (tokStart > 0 && isIdentChar(prefixText[tokStart - 1])) --tokStart;
     std::string query = prefixText.substr(tokStart, tokEnd - tokStart);
     std::string beforeTok = prefixText.substr(0, tokStart);
 
@@ -229,49 +260,78 @@ std::vector<std::string> EditorCore::suggest(
     if (afterDot || afterArrow) {
         size_t objEnd = afterArrow ? beforeTok.size() - 2 : beforeTok.size() - 1;
         size_t objStart = objEnd;
-        while (objStart > 0 &&
-               (std::isalnum(static_cast<unsigned char>(beforeTok[objStart - 1])) ||
-                beforeTok[objStart - 1] == '_')) {
-            --objStart;
-        }
+        while (objStart > 0 && isIdentChar(beforeTok[objStart - 1])) --objStart;
         std::string objName = beforeTok.substr(objStart, objEnd - objStart);
+
         auto it = varTypes.find(objName);
         std::string type = it != varTypes.end() ? it->second : "";
 
         std::vector<std::pair<std::string, std::string>> members;
         if (type == "vector" || type == "array") {
             members = {
-                {"push_back", "void(const T&)"}, {"emplace_back", "T&"}, {"size", "size_t()"},
-                {"empty", "bool()"}, {"clear", "void()"}, {"front", "T&"}, {"back", "T&"},
-                {"begin", "iterator()"}, {"end", "iterator()"}
+                {"push_back", "void(const T&)"},
+                {"emplace_back", "T&"},
+                {"size", "size_t()"},
+                {"empty", "bool()"},
+                {"clear", "void()"},
+                {"front", "T&"},
+                {"back", "T&"},
+                {"begin", "iterator()"},
+                {"end", "iterator()"}
             };
         } else if (type == "string" || type == "string_view") {
             members = {
-                {"size", "size_t()"}, {"length", "size_t()"}, {"empty", "bool()"},
-                {"substr", "string(pos, len)"}, {"find", "size_t(str)"}, {"append", "string&"},
-                {"c_str", "const char*()"}, {"clear", "void()"}
+                {"size", "size_t()"},
+                {"length", "size_t()"},
+                {"empty", "bool()"},
+                {"substr", "string(pos, len)"},
+                {"find", "size_t(str)"},
+                {"append", "string&"},
+                {"c_str", "const char*()"},
+                {"clear", "void()"}
+            };
+        } else if (type == "map" || type == "unordered_map" || type == "set") {
+            members = {
+                {"insert", "pair"},
+                {"find", "iterator"},
+                {"count", "size_t"},
+                {"erase", "size_t"},
+                {"size", "size_t()"},
+                {"empty", "bool()"},
+                {"clear", "void()"}
             };
         }
+
         for (const auto& m : members) {
             if (query.empty() || startsWithAscii(toLowerAscii(m.first), lowerQuery)) {
-                results.push_back({m.first, m.first, m.second, 100});
+                results.push_back({m.first, m.first, "method " + m.second, 100});
             }
         }
     } else {
+        // Librería estándar C++
         struct StdEntry {
             const char* name;
             const char* header;
             const char* kind;
         };
         static const StdEntry catalog[] = {
-            {"cout", "iostream", "stream"}, {"cin", "iostream", "stream"},
-            {"cerr", "iostream", "stream"}, {"endl", "iostream", "manip"},
-            {"string", "string", "type"}, {"string_view", "string_view", "type"},
-            {"vector", "vector", "container"}, {"array", "array", "container"},
-            {"map", "map", "container"}, {"set", "set", "container"},
-            {"sort", "algorithm", "func"}, {"find", "algorithm", "func"},
-            {"min", "algorithm", "func"}, {"max", "algorithm", "func"},
-            {"move", "utility", "func"}, {"make_unique", "memory", "func"},
+            {"cout", "iostream", "stream"},
+            {"cin", "iostream", "stream"},
+            {"cerr", "iostream", "stream"},
+            {"endl", "iostream", "manip"},
+            {"string", "string", "type"},
+            {"string_view", "string_view", "type"},
+            {"vector", "vector", "container"},
+            {"array", "array", "container"},
+            {"map", "map", "container"},
+            {"unordered_map", "unordered_map", "container"},
+            {"set", "set", "container"},
+            {"sort", "algorithm", "func"},
+            {"find", "algorithm", "func"},
+            {"min", "algorithm", "func"},
+            {"max", "algorithm", "func"},
+            {"move", "utility", "func"},
+            {"make_unique", "memory", "func"},
             {"make_shared", "memory", "func"}
         };
 
@@ -288,8 +348,8 @@ std::vector<std::string> EditorCore::suggest(
                 !startsWithAscii(toLowerAscii(matchTarget), lowerQuery)) {
                 continue;
             }
-            int score = headerIncluded ? 85 : 40;
-            if (afterDoubleColonStd) score += 20;
+            int score = headerIncluded ? 88 : 45;
+            if (afterDoubleColonStd) score += 22;
             results.push_back({
                 insertText,
                 insertText,
@@ -299,11 +359,36 @@ std::vector<std::string> EditorCore::suggest(
         }
 
         if (!afterDoubleColonStd && !query.empty()) {
-            for (const auto& sym : fileSymbols) {
-                if (sym != query && startsWithAscii(toLowerAscii(sym), lowerQuery)) {
-                    results.push_back({sym, sym, "symbol", 75});
+            // Variables detectadas
+            for (const auto& kv : varTypes) {
+                const std::string& varName = kv.first;
+                if (varName != query && startsWithAscii(toLowerAscii(varName), lowerQuery)) {
+                    results.push_back({varName, varName, "var " + kv.second, 84});
                 }
             }
+
+            // Keywords C++
+            static const std::vector<std::string> keywords = {
+                "auto", "bool", "break", "case", "char", "class", "const", "continue",
+                "else", "enum", "false", "float", "for", "if", "int", "namespace",
+                "return", "struct", "switch", "true", "void", "while"
+            };
+            for (const auto& kw : keywords) {
+                if (kw != query && startsWithAscii(toLowerAscii(kw), lowerQuery)) {
+                    results.push_back({kw, kw, "keyword", 66});
+                }
+            }
+
+            // Símbolos locales del archivo
+            for (const auto& sym : fileSymbols) {
+                if (sym != query &&
+                    varTypes.find(sym) == varTypes.end() &&
+                    startsWithAscii(toLowerAscii(sym), lowerQuery)) {
+                    results.push_back({sym, sym, "symbol", 74});
+                }
+            }
+
+            // Símbolos del workspace (.h / .cpp)
             for (const auto& ext : externalSymbols) {
                 if (ext != query &&
                     fileSymbols.count(ext) == 0 &&
