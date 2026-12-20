@@ -111,10 +111,10 @@
         <HorizontalScrollView
             android:id="@+id/editorTabsScroll"
             android:layout_width="match_parent"
-            android:layout_height="36dp"
-            android:background="@color/bg_surface"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
+            android:layout_height="38dp"
+            android:background="#252526"
+            android:paddingStart="0dp"
+            android:paddingEnd="0dp"
             android:scrollbars="none"
             android:overScrollMode="never">
 
@@ -123,13 +123,13 @@
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
                 android:orientation="horizontal"
-                android:gravity="center_vertical" />
+                android:gravity="bottom" />
         </HorizontalScrollView>
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="@color/border_subtle" />
+            android:background="#333333" />
 
         <com.example.cppeditor.EditorView
             android:id="@+id/editorView"
