@@ -3,6 +3,7 @@ package com.example.cppeditor
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.text.Editable
 import android.text.Layout
 import android.text.Spanned
@@ -19,9 +20,9 @@ class EditorFoldController(
     private val collapsedFoldStarts = HashSet<Int>()
     private val hiddenLines = HashSet<Int>()
 
-    private val foldPillBgColor = Color.parseColor("#2A313C")
-    private val foldPillTextColor = Color.parseColor("#9CDCFE")
-    private val foldPillBorderColor = Color.parseColor("#3E4A59")
+    private val foldPillBgColor = Color.parseColor("#162338")
+    private val foldPillTextColor = Color.parseColor("#7CC6FE")
+    private val foldPillBorderColor = Color.parseColor("#2B466E")
 
     fun clear() {
         foldMap.clear()
@@ -225,6 +226,9 @@ class EditorFoldController(
         activePaint: Paint,
         markerPaint: Paint
     ) {
+        val prevStyle = markerPaint.style
+        markerPaint.style = Paint.Style.FILL
+
         for (line in firstVisible..lastVisible) {
             val lineNumber = line + 1
             if (isLineHidden(lineNumber)) continue
@@ -234,10 +238,24 @@ class EditorFoldController(
             canvas.drawText(lineNumber.toString(), numberRight, baseline, paint)
 
             if (hasFoldAtLine(lineNumber)) {
-                val marker = if (isCollapsed(lineNumber)) "▸" else "▾"
-                canvas.drawText(marker, markerCenterX, baseline, markerPaint)
+                val centerY = baseline - (markerPaint.textSize * 0.34f)
+                val half = (markerPaint.textSize * 0.48f).coerceAtLeast(6.5f)
+                val path = Path()
+                if (isCollapsed(lineNumber)) {
+                    path.moveTo(markerCenterX - half * 0.55f, centerY - half)
+                    path.lineTo(markerCenterX + half * 0.75f, centerY)
+                    path.lineTo(markerCenterX - half * 0.55f, centerY + half)
+                } else {
+                    path.moveTo(markerCenterX - half, centerY - half * 0.55f)
+                    path.lineTo(markerCenterX + half, centerY - half * 0.55f)
+                    path.lineTo(markerCenterX, centerY + half * 0.75f)
+                }
+                path.close()
+                canvas.drawPath(path, markerPaint)
             }
         }
+
+        markerPaint.style = prevStyle
     }
 
     private fun lineForOffset(content: String, offset: Int): Int {
