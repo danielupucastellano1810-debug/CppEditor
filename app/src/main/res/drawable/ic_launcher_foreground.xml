@@ -5,59 +5,56 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Marco redondeado superior-izquierdo (hasta el corte de <) -->
+    <!-- Marco redondeado superior-izquierdo -->
     <path
         android:strokeColor="#1E90FF"
-        android:strokeWidth="4.2"
-        android:fillColor="#00000000"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M 59.5,31.5 L 40.5,31.5 A 11,11 0 0 0 29.5,42.5 L 29.5,44.5" />
-
-    <!-- Marco inferior continuo: izquierda-abajo -> derecha-abajo -->
-    <path
-        android:strokeColor="#1E90FF"
-        android:strokeWidth="4.2"
-        android:fillColor="#00000000"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M 29.5,64.5 L 29.5,68.5 A 11,11 0 0 0 40.5,79.5 L 67.5,79.5 A 11,11 0 0 0 78.5,68.5 L 78.5,64.5" />
-
-    <!-- Marco superior-derecho (arco tras ++ hasta el corte de >) -->
-    <path
-        android:strokeColor="#1E90FF"
-        android:strokeWidth="4.2"
-        android:fillColor="#00000000"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M 78.5,44.5 L 78.5,42.5 A 11,11 0 0 0 74.8,34.3" />
-
-    <!-- Signos ++ arriba a la derecha -->
-    <path
-        android:strokeColor="#38A3FF"
         android:strokeWidth="3.2"
         android:fillColor="#00000000"
-        android:strokeLineCap="round"
+        android:strokeLineCap="butt"
         android:strokeLineJoin="round"
-        android:pathData="M 61.8,30.2 L 67.2,30.2 M 64.5,27.5 L 64.5,32.9 M 68.8,30.2 L 74.2,30.2 M 71.5,27.5 L 71.5,32.9" />
+        android:pathData="M 59.5,31.5 L 40.5,31.5 A 11,11 0 0 0 29.5,42.5 L 29.5,48.0" />
 
-    <!-- Corchete izquierdo < -->
+    <!-- Contorno inferior completo -->
     <path
         android:strokeColor="#1E90FF"
-        android:strokeWidth="4.0"
+        android:strokeWidth="3.2"
+        android:fillColor="#00000000"
+        android:strokeLineCap="butt"
+        android:strokeLineJoin="round"
+        android:pathData="M 29.5,58.0 L 29.5,68.5 A 11,11 0 0 0 40.5,79.5 L 67.5,79.5 A 11,11 0 0 0 78.5,68.5 L 78.5,58.0" />
+
+    <!-- Marco superior-derecho -->
+    <path
+        android:strokeColor="#1E90FF"
+        android:strokeWidth="3.2"
+        android:fillColor="#00000000"
+        android:strokeLineCap="butt"
+        android:strokeLineJoin="round"
+        android:pathData="M 78.5,47.5 L 78.5,42.5 A 11,11 0 0 0 75.95,35.46" />
+
+    <!-- Signos ++ arriba a la derecha (segundo + desplazado +2 en X) -->
+    <path
+        android:strokeColor="#38A3FF"
+        android:strokeWidth="2.5"
         android:fillColor="#00000000"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M 32.2,46 L 23.5,55 L 32.2,64" />
+        android:pathData="M 61.8,30.2 L 67.2,30.2 M 64.5,27.5 L 64.5,32.9 M 70.8,30.2 L 76.2,30.2 M 73.5,27.5 L 73.5,32.9" />
 
-    <!-- Corchete derecho > -->
-    <path
-        android:strokeColor="#1E90FF"
-        android:strokeWidth="4.0"
-        android:fillColor="#00000000"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M 75.8,46 L 84.5,55 L 75.8,64" />
+    <!-- Corchetes < > escalados (0.78 alrededor de 54,55) -->
+    <group
+        android:translateX="54"
+        android:translateY="55"
+        android:scaleX="0.78"
+        android:scaleY="0.78">
+        <path
+            android:strokeColor="#1E90FF"
+            android:strokeWidth="3.0"
+            android:fillColor="#00000000"
+            android:strokeLineCap="butt"
+            android:strokeLineJoin="round"
+            android:pathData="M -27.8,-9 L -36.5,0 L -27.8,9 M 27.8,-9 L 36.5,0 L 27.8,9" />
+    </group>
 
     <!-- Ojo izquierdo -->
     <path
@@ -69,10 +66,10 @@
         android:fillColor="#E6E6E6"
         android:pathData="M 62.2,46.5 L 64.8,46.5 A 1,1 0 0 1 65.8,47.5 L 65.8,56.5 A 1,1 0 0 1 64.8,57.5 L 62.2,57.5 A 1,1 0 0 1 61.2,56.5 L 61.2,47.5 A 1,1 0 0 1 62.2,46.5 Z" />
 
-    <!-- Boca tipo llave } / gatito -->
+    <!-- Sonrisa -->
     <path
         android:strokeColor="#1E90FF"
-        android:strokeWidth="3.8"
+        android:strokeWidth="2.9"
         android:fillColor="#00000000"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
