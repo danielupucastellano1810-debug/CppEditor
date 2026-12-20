@@ -27,6 +27,13 @@ public:
     // Longitud total
     int length() const;
 
+    // Autocompletado offline (std, headers, using, miembros y símbolos externos)
+    std::vector<std::string> suggest(
+        const std::string& text,
+        int cursor,
+        const std::vector<std::string>& externalSymbols = {}
+    ) const;
+
 private:
     std::vector<std::string> lines_;
     void rebuildFromString(const std::string& text);
