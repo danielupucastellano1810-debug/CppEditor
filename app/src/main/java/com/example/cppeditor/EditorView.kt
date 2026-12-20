@@ -12,12 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.InputType
-import android.text.Spanned
 import android.text.TextWatcher
-import android.text.style.BackgroundColorSpan
-import android.text.style.ForegroundColorSpan
-import android.text.style.LineHeightSpan
-import android.text.style.ReplacementSpan
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.ActionMode
@@ -26,8 +21,6 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import androidx.appcompat.widget.AppCompatEditText
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
 
@@ -47,10 +40,19 @@ class EditorView @JvmOverloads constructor(
     private var isTyping = false
     private var editorInitialized = false
     @Volatile private var isDisposed = false
+
     private val postedCallbacksLock = Any()
     private val postedCallbacks = HashSet<Runnable>()
-
     private val historyManager = EditorHistoryManager()
+
+    private val foldController = EditorFoldController(this) { suppressWatcher = it }
+    private val bracketMatcher = EditorBracketMatcher()
+    private val syntaxController = EditorSyntaxController(
+        editText = this,
+        setSuppressWatcher = { suppressWatcher = it },
+        isDisposed = { isDisposed },
+        postWhileActive = { delay, action -> postWhileActive(delay, action) }
+    )
 
     private val editorBgColor = Color.parseColor("#1E1E1E")
     private val activeLineColor = Color.parseColor("#2A2D2E")
@@ -60,8 +62,6 @@ class EditorView @JvmOverloads constructor(
     private val guideColor = Color.parseColor("#2E2E2E")
     private val activeGuideColor = Color.parseColor("#555555")
     private val foldMarkerColor = Color.parseColor("#9CDCFE")
-    private val bracketMatchBgColor = Color.parseColor("#3B4A5A")
-    private val foldPillBgColor = Color.parseColor("#2D333B")
 
     private val lineNumberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#858585")
@@ -97,9 +97,7 @@ class EditorView @JvmOverloads constructor(
         color = activeLineAccentColor
         style = Paint.Style.FILL
     }
-    private val diagnosticBgPaint = Paint().apply {
-        style = Paint.Style.FILL
-    }
+    private val diagnosticBgPaint = Paint().apply { style = Paint.Style.FILL }
 
     private val lineNumberRect = Rect()
     private val gutterLeftMarginPx: Int get() = dpToPx(6f).toInt()
@@ -110,12 +108,6 @@ class EditorView @JvmOverloads constructor(
     private var lineNumberWidth: Int = dpToPx(64f).toInt()
     private var spaceWidth = 10f
 
-    private val highlightHandler = Handler(Looper.getMainLooper())
-    private var highlightExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    private var highlightGeneration = 0
-    private var highlightRunnable: Runnable? = null
-    private var scrollHighlightPending = false
-
     private val autocompleteHandler = Handler(Looper.getMainLooper())
     private var autocompleteRunnable: Runnable? = null
     private var autocomplete: EditorAutocomplete? = null
@@ -125,13 +117,6 @@ class EditorView @JvmOverloads constructor(
     private var decorationGeneration = 0
 
     private val diagnosticLineColors = HashMap<Int, Int>()
-
-    private val foldMap = HashMap<Int, Int>()
-    private val collapsedFoldStarts = HashSet<Int>()
-    private val hiddenLineRanges = ArrayList<Pair<Int, Int>>()
-
-    private var bracketMatchOpenOffset: Int = -1
-    private var bracketMatchCloseOffset: Int = -1
 
     private val clipboard: ClipboardManager
         get() = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -169,9 +154,7 @@ class EditorView @JvmOverloads constructor(
 
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 if (suppressWatcher || !editorInitialized || isDisposed) return
-                lastInsertedChar = if (count == 1 && s != null && start in 0 until s.length) {
-                    s[start]
-                } else null
+                lastInsertedChar = if (count == 1 && s != null && start in 0 until s.length) s[start] else null
             }
 
             override fun afterTextChanged(s: Editable?) {
@@ -181,7 +164,14 @@ class EditorView @JvmOverloads constructor(
                 val isDeletion = currentLen < lastKnownTextLength
                 val singleInsert = currentLen == lastKnownTextLength + 1 && lastInsertedChar != null
 
-                if (singleInsert) handleAutoIndentAndPairs(s)
+                if (singleInsert) {
+                    EditorEditActions.handleAutoIndentAndPairs(
+                        s = s,
+                        cursor = selectionStart.coerceIn(0, s.length),
+                        setSelection = { setSelection(it) },
+                        setSuppressWatcher = { suppressWatcher = it }
+                    )
+                }
 
                 val currentText = s.toString()
                 val forceBreak = isDeletion || lastInsertedChar == '\n'
@@ -195,7 +185,7 @@ class EditorView @JvmOverloads constructor(
 
                 lastKnownTextLength = s.length
                 onDocumentModified?.invoke()
-                scheduleSyntaxHighlight()
+                syntaxController.schedule()
                 scheduleAutocomplete()
                 scheduleDecorations()
                 postWhileActive {
@@ -214,120 +204,31 @@ class EditorView @JvmOverloads constructor(
                 menu?.add(0, ACTION_PASTE, 2, "Pegar")
                 return true
             }
-
             override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean = true
-
-            override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean {
-                when (item?.itemId) {
-                    ACTION_RENAME -> {
-                        val old = getSelectedOrIdentifierAtCursor() ?: ""
-                        onRequestRenameSymbol?.invoke(old)
-                        mode?.finish()
-                        return true
-                    }
-                    ACTION_COPY -> {
-                        copySelectionOrIdentifier()
-                        mode?.finish()
-                        return true
-                    }
-                    ACTION_PASTE -> {
-                        pasteFromClipboard()
-                        mode?.finish()
-                        return true
-                    }
+            override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = when (item?.itemId) {
+                ACTION_RENAME -> {
+                    onRequestRenameSymbol?.invoke(getSelectedOrIdentifierAtCursor() ?: "")
+                    mode?.finish()
+                    true
                 }
-                return false
+                ACTION_COPY -> {
+                    copySelectionOrIdentifier()
+                    mode?.finish()
+                    true
+                }
+                ACTION_PASTE -> {
+                    pasteFromClipboard()
+                    mode?.finish()
+                    true
+                }
+                else -> false
             }
-
             override fun onDestroyActionMode(mode: ActionMode?) {}
         })
 
         autocomplete = EditorAutocomplete(this)
         isSaveEnabled = false
         editorInitialized = true
-    }
-
-    private fun handleAutoIndentAndPairs(s: Editable) {
-        val cursor = selectionStart.coerceIn(0, s.length)
-        if (cursor <= 0) return
-        val inserted = s[cursor - 1]
-
-        if (inserted == '\n') {
-            val searchStart = cursor - 2
-            val prevLineStart = if (searchStart >= 0) s.lastIndexOf('\n', searchStart) + 1 else 0
-            val indentBuilder = StringBuilder()
-            var k = prevLineStart
-            while (k < cursor - 1 && (s[k] == ' ' || s[k] == '\t')) {
-                indentBuilder.append(s[k])
-                k++
-            }
-            val indent = indentBuilder.toString()
-            val prevChar = if (cursor >= 2) s[cursor - 2] else null
-            val nextChar = if (cursor < s.length) s[cursor] else null
-
-            suppressWatcher = true
-            try {
-                if (prevChar == '{') {
-                    val innerIndent = indent + "    "
-                    if (nextChar == '}') {
-                        s.insert(cursor, "$innerIndent\n$indent")
-                        setSelection(cursor + innerIndent.length)
-                    } else {
-                        s.insert(cursor, innerIndent)
-                        setSelection(cursor + innerIndent.length)
-                    }
-                } else if (indent.isNotEmpty()) {
-                    s.insert(cursor, indent)
-                    setSelection(cursor + indent.length)
-                }
-            } finally {
-                suppressWatcher = false
-            }
-            return
-        }
-
-        val isCloseChar = inserted == '}' || inserted == ')' || inserted == ']' ||
-                inserted == '"' || inserted == '\''
-        if (isCloseChar && cursor < s.length && s[cursor] == inserted) {
-            suppressWatcher = true
-            try {
-                s.delete(cursor - 1, cursor)
-                setSelection(cursor)
-            } finally {
-                suppressWatcher = false
-            }
-            return
-        }
-
-        val closing = when (inserted) {
-            '{' -> '}'
-            '(' -> ')'
-            '[' -> ']'
-            '"' -> '"'
-            '\'' -> '\''
-            else -> null
-        }
-        if (closing != null) {
-            val nextChar = if (cursor < s.length) s[cursor] else null
-            val shouldAutoClose = when (inserted) {
-                '{', '(', '[' -> nextChar == null || nextChar.isWhitespace() ||
-                        nextChar == '}' || nextChar == ')' || nextChar == ']' ||
-                        nextChar == ';' || nextChar == ','
-                '"', '\'' -> nextChar == null || nextChar.isWhitespace() ||
-                        nextChar == ')' || nextChar == ']' || nextChar == '}' ||
-                        nextChar == ';' || nextChar == ','
-                else -> false
-            }
-            if (shouldAutoClose) {
-                suppressWatcher = true
-                try {
-                    s.insert(cursor, closing.toString())
-                    setSelection(cursor)
-                } finally {
-                    suppressWatcher = false
-                }
-            }
-        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -356,10 +257,8 @@ class EditorView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent?): Boolean {
-        if (event != null && event.action == MotionEvent.ACTION_DOWN) {
-            if (handleFoldMarkerTap(event.x, event.y)) {
-                return true
-            }
+        if (event != null && event.action == MotionEvent.ACTION_DOWN && handleFoldMarkerTap(event.x, event.y)) {
+            return true
         }
         return super.onTouchEvent(event)
     }
@@ -378,134 +277,20 @@ class EditorView @JvmOverloads constructor(
         if (y < lineTop || y > lineBottom) return false
 
         val lineNumber = line + 1
-        if (foldMap.containsKey(lineNumber)) {
-            toggleFold(lineNumber)
-            return true
-        }
-        return false
-    }
+        if (!foldController.hasFoldAtLine(lineNumber)) return false
 
-    private fun toggleFold(foldStartLine: Int) {
-        val wasCollapsed = collapsedFoldStarts.contains(foldStartLine)
-        if (wasCollapsed) {
-            collapsedFoldStarts.remove(foldStartLine)
-        } else {
-            collapsedFoldStarts.add(foldStartLine)
-        }
-        recomputeHiddenRanges()
-        applyFoldSpans()
-
-        // Al expandir, DynamicLayout/StaticLayout cachea alturas de LineHeightSpan;
-        // re-aplicar el Editable con suppressWatcher limpia el caché sin tocar el historial.
-        if (wasCollapsed) {
-            val editable = text
-            if (editable != null) {
-                val selStart = selectionStart.coerceIn(0, editable.length)
-                val selEnd = selectionEnd.coerceIn(selStart, editable.length)
-                suppressWatcher = true
-                try {
-                    setText(editable, BufferType.EDITABLE)
-                    setSelection(selStart, selEnd)
-                } finally {
-                    suppressWatcher = false
+        foldController.toggleFold(
+            foldStartLine = lineNumber,
+            onBeforeLayoutReset = { bracketMatcher.clear(text) { suppressWatcher = it } },
+            onAfterLayoutReset = {
+                text?.let {
+                    bracketMatcher.applySpans(it, { suppressWatcher = it }, { true })
                 }
-                applyBracketMatchSpans(
-                    text ?: editable,
-                    bracketMatchOpenOffset,
-                    bracketMatchCloseOffset,
-                    decorationGeneration
-                )
+                syntaxController.schedule(40L)
+                updateGutterWidth()
             }
-        }
-
-        requestLayout()
-        postWhileActive {
-            updateGutterWidth()
-            invalidate()
-        }
-    }
-
-    private fun recomputeHiddenRanges() {
-        hiddenLineRanges.clear()
-        if (collapsedFoldStarts.isEmpty()) return
-        val content = text?.toString() ?: return
-        val validStarts = HashSet<Int>()
-        for (startLine in collapsedFoldStarts) {
-            val endOffset = foldMap[startLine] ?: continue
-            if (endOffset !in content.indices) continue
-            val endLine = lineForOffset(endOffset) + 1
-            if (endLine > startLine) {
-                validStarts.add(startLine)
-                hiddenLineRanges.add((startLine + 1) to endLine)
-            }
-        }
-        collapsedFoldStarts.retainAll(validStarts)
-    }
-
-    private fun applyFoldSpans() {
-        val editable = text ?: return
-        val content = editable.toString()
-        val layout = layout ?: return
-
-        suppressWatcher = true
-        try {
-            val existingCollapse = editable.getSpans(0, editable.length, FoldCollapseSpan::class.java)
-            for (span in existingCollapse) editable.removeSpan(span)
-            val existingHeight = editable.getSpans(0, editable.length, FoldZeroHeightSpan::class.java)
-            for (span in existingHeight) editable.removeSpan(span)
-
-            for (startLine in collapsedFoldStarts) {
-                val endOffset = foldMap[startLine] ?: continue
-                if (endOffset !in content.indices) continue
-                val startLineIdx = (startLine - 1).coerceIn(0, layout.lineCount - 1)
-                val endLineIdx = lineForOffset(endOffset).coerceIn(startLineIdx, layout.lineCount - 1)
-                if (endLineIdx <= startLineIdx) continue
-
-                val lineStartOffset = layout.getLineStart(startLineIdx)
-                val lineEndOffset = layout.getLineEnd(startLineIdx)
-                val lineStartText = content.substring(lineStartOffset, lineEndOffset)
-                val braceRel = lineStartText.indexOf('{')
-                val collapseStart = if (braceRel >= 0) {
-                    (lineStartOffset + braceRel + 1).coerceAtMost(endOffset)
-                } else {
-                    lineEndOffset.coerceAtMost(endOffset)
-                }
-                val collapseEnd = (endOffset + 1).coerceAtMost(editable.length)
-                if (collapseStart < collapseEnd) {
-                    editable.setSpan(
-                        FoldCollapseSpan(foldPillBgColor, foldMarkerColor),
-                        collapseStart,
-                        collapseEnd,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                }
-                for (hiddenIdx in (startLineIdx + 1)..endLineIdx) {
-                    val hStart = layout.getLineStart(hiddenIdx)
-                    val hEnd = layout.getLineEnd(hiddenIdx)
-                    if (hStart < hEnd) {
-                        editable.setSpan(
-                            FoldZeroHeightSpan(),
-                            hStart,
-                            hEnd,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
-                    }
-                }
-            }
-        } finally {
-            suppressWatcher = false
-        }
-    }
-
-    private fun lineForOffset(offset: Int): Int {
-        val content = text ?: return 0
-        val len = content.length
-        val safe = offset.coerceIn(0, len)
-        var line = 0
-        for (i in 0 until safe) {
-            if (content[i] == '\n') line++
-        }
-        return line
+        )
+        return true
     }
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
@@ -524,13 +309,7 @@ class EditorView @JvmOverloads constructor(
         if (!editorInitialized || isDisposed) return
         autocomplete?.dismiss()
         postInvalidateOnAnimation()
-        if ((text?.length ?: 0) > LARGE_FILE_THRESHOLD && !scrollHighlightPending) {
-            scrollHighlightPending = true
-            highlightHandler.postDelayed({
-                scrollHighlightPending = false
-                scheduleSyntaxHighlight()
-            }, 60L)
-        }
+        if ((text?.length ?: 0) > 50_000) syntaxController.schedule(60L)
     }
 
     override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
@@ -581,11 +360,9 @@ class EditorView @JvmOverloads constructor(
         } finally {
             suppressWatcher = false
         }
-        collapsedFoldStarts.clear()
-        foldMap.clear()
-        hiddenLineRanges.clear()
-        clearBracketMatch()
-        scheduleSyntaxHighlight()
+        foldController.clear()
+        bracketMatcher.clear(text) { suppressWatcher = it }
+        syntaxController.schedule()
         scheduleDecorations()
         postWhileActive {
             updateGutterWidth()
@@ -604,15 +381,13 @@ class EditorView @JvmOverloads constructor(
 
     fun undo() {
         val currentText = text?.toString() ?: ""
-        val currentSelection = selectionStart.coerceIn(0, currentText.length)
-        val previous = historyManager.undo(currentText, currentSelection) ?: return
-        restoreHistoryState(previous)
+        val prev = historyManager.undo(currentText, selectionStart.coerceIn(0, currentText.length)) ?: return
+        restoreHistoryState(prev)
     }
 
     fun redo() {
         val currentText = text?.toString() ?: ""
-        val currentSelection = selectionStart.coerceIn(0, currentText.length)
-        val next = historyManager.redo(currentText, currentSelection) ?: return
+        val next = historyManager.redo(currentText, selectionStart.coerceIn(0, currentText.length)) ?: return
         restoreHistoryState(next)
     }
 
@@ -620,8 +395,7 @@ class EditorView @JvmOverloads constructor(
         suppressWatcher = true
         try {
             setText(state.text)
-            val len = text?.length ?: 0
-            val pos = state.selection.coerceIn(0, len)
+            val pos = state.selection.coerceIn(0, text?.length ?: 0)
             setSelection(pos)
             historyManager.updateSnapshot(state.text, pos)
             lastKnownTextLength = state.text.length
@@ -629,7 +403,7 @@ class EditorView @JvmOverloads constructor(
             suppressWatcher = false
         }
         onDocumentModified?.invoke()
-        scheduleSyntaxHighlight()
+        syntaxController.schedule()
         scheduleDecorations()
         postWhileActive {
             updateGutterWidth()
@@ -640,20 +414,17 @@ class EditorView @JvmOverloads constructor(
     private fun applyAtomicEdit(newText: String, newSelection: Int) {
         val currentText = text?.toString() ?: ""
         if (currentText == newText) return
-        val currentSel = selectionStart.coerceIn(0, currentText.length)
-        historyManager.recordAtomicEdit(currentText, currentSel, newText, newSelection)
-
+        historyManager.recordAtomicEdit(currentText, selectionStart.coerceIn(0, currentText.length), newText, newSelection)
         suppressWatcher = true
         try {
             setText(newText)
-            val pos = newSelection.coerceIn(0, newText.length)
-            setSelection(pos)
+            setSelection(newSelection.coerceIn(0, newText.length))
             lastKnownTextLength = newText.length
         } finally {
             suppressWatcher = false
         }
         onDocumentModified?.invoke()
-        scheduleSyntaxHighlight()
+        syntaxController.schedule()
         scheduleDecorations()
         postWhileActive {
             updateGutterWidth()
@@ -664,21 +435,18 @@ class EditorView @JvmOverloads constructor(
     private fun applyAtomicEditWithSelection(newText: String, selStart: Int, selEnd: Int) {
         val currentText = text?.toString() ?: ""
         if (currentText == newText) return
-        val currentSel = selectionStart.coerceIn(0, currentText.length)
-        historyManager.recordAtomicEdit(currentText, currentSel, newText, selStart)
-
+        historyManager.recordAtomicEdit(currentText, selectionStart.coerceIn(0, currentText.length), newText, selStart)
         suppressWatcher = true
         try {
             setText(newText)
             val s = selStart.coerceIn(0, newText.length)
-            val e = selEnd.coerceIn(s, newText.length)
-            setSelection(s, e)
+            setSelection(s, selEnd.coerceIn(s, newText.length))
             lastKnownTextLength = newText.length
         } finally {
             suppressWatcher = false
         }
         onDocumentModified?.invoke()
-        scheduleSyntaxHighlight()
+        syntaxController.schedule()
         scheduleDecorations()
         postWhileActive {
             updateGutterWidth()
@@ -690,9 +458,7 @@ class EditorView @JvmOverloads constructor(
         val editable = text ?: return
         val start = selectionStart.coerceIn(0, editable.length)
         val lineStart = editable.lastIndexOf('\n', start - 1) + 1
-        val column = start - lineStart
-        val spacesToNextTab = 4 - (column % 4)
-        val spaces = " ".repeat(spacesToNextTab)
+        val spaces = " ".repeat(4 - ((start - lineStart) % 4))
         editable.insert(start, spaces)
         setSelection(start + spaces.length)
     }
@@ -714,9 +480,7 @@ class EditorView @JvmOverloads constructor(
 
     fun moveCursorBy(delta: Int) {
         val editable = text ?: return
-        val current = selectionStart.coerceAtLeast(0)
-        val pos = (current + delta).coerceIn(0, editable.length)
-        setSelection(pos)
+        setSelection((selectionStart.coerceAtLeast(0) + delta).coerceIn(0, editable.length))
     }
 
     fun insertSnippet(snippetId: String) {
@@ -730,70 +494,21 @@ class EditorView @JvmOverloads constructor(
         val e = end.coerceIn(s, current.length)
         val lineStart = if (s == 0) 0 else current.lastIndexOf('\n', s - 1) + 1
         val indent = current.substring(lineStart, s).takeWhile { it == ' ' || it == '\t' }
-
-        val (snippet, cursorOffset) = when (snippetId.lowercase()) {
-            "main" -> {
-                val block = "int main() {\n$indent    \n$indent    return 0;\n$indent}"
-                block to ("int main() {\n$indent    ".length)
-            }
-            "cout" -> "std::cout << \"\" << std::endl;" to "std::cout << \"".length
-            "for" -> {
-                val block = "for (int i = 0; i < n; ++i) {\n$indent    \n$indent}"
-                block to "for (int i = 0; i < n; ++i) {\n$indent    ".length
-            }
-            "if" -> {
-                val block = "if () {\n$indent    \n$indent}"
-                block to "if (".length
-            }
-            "include" -> "#include <>" to "#include <".length
-            else -> return
-        }
-        val updated = current.substring(0, s) + snippet + current.substring(e)
-        applyAtomicEdit(updated, s + cursorOffset)
+        val (snippet, cursorOffset) = EditorEditActions.snippet(snippetId, indent) ?: return
+        applyAtomicEdit(current.substring(0, s) + snippet + current.substring(e), s + cursorOffset)
         autocomplete?.dismiss()
     }
 
     fun duplicateCurrentLine() {
-        val current = text?.toString() ?: ""
-        if (current.isEmpty()) return
-        val cursor = selectionStart.coerceIn(0, current.length)
-        val lineStart = if (cursor == 0) 0 else current.lastIndexOf('\n', cursor - 1) + 1
-        val lineEndIdx = current.indexOf('\n', cursor).let { if (it == -1) current.length else it }
-        val lineText = current.substring(lineStart, lineEndIdx)
-        val updated = current.substring(0, lineEndIdx) + "\n" + lineText + current.substring(lineEndIdx)
-        val offsetInLine = cursor - lineStart
-        applyAtomicEdit(updated, lineEndIdx + 1 + offsetInLine)
+        val current = text?.toString() ?: return
+        val (updated, cursor) = EditorEditActions.duplicateLine(current, selectionStart) ?: return
+        applyAtomicEdit(updated, cursor)
     }
 
     fun moveCurrentLine(direction: Int) {
-        val current = text?.toString() ?: ""
-        if (current.isEmpty()) return
-        val lines = current.split('\n').toMutableList()
-        val cursor = selectionStart.coerceIn(0, current.length)
-
-        var lineIdx = 0
-        var acc = 0
-        for (i in lines.indices) {
-            val end = acc + lines[i].length
-            if (cursor <= end || i == lines.lastIndex) {
-                lineIdx = i
-                break
-            }
-            acc = end + 1
-        }
-        val targetIdx = lineIdx + direction
-        if (targetIdx !in lines.indices) return
-
-        val offsetInLine = (cursor - acc).coerceIn(0, lines[lineIdx].length)
-        val temp = lines[lineIdx]
-        lines[lineIdx] = lines[targetIdx]
-        lines[targetIdx] = temp
-
-        val updated = lines.joinToString("\n")
-        var newCursor = 0
-        for (i in 0 until targetIdx) newCursor += lines[i].length + 1
-        newCursor += offsetInLine.coerceIn(0, lines[targetIdx].length)
-        applyAtomicEdit(updated, newCursor)
+        val current = text?.toString() ?: return
+        val (updated, cursor) = EditorEditActions.moveLine(current, selectionStart, direction) ?: return
+        applyAtomicEdit(updated, cursor)
     }
 
     fun goToLine(line: Int, column: Int = 0) {
@@ -803,21 +518,11 @@ class EditorView @JvmOverloads constructor(
         val clampedLine = line.coerceIn(1, max(1, lines.size))
         var offset = 0
         for (i in 0 until clampedLine - 1) offset += lines[i].length + 1
-        val lineLen = lines.getOrElse(clampedLine - 1) { "" }.length
-        val clampedCol = column.coerceIn(0, lineLen)
-        val pos = (offset + clampedCol).coerceIn(0, content.length)
-
+        val pos = (offset + column.coerceIn(0, lines.getOrElse(clampedLine - 1) { "" }.length)).coerceIn(0, content.length)
         suppressWatcher = true
-        try {
-            setSelection(pos)
-        } finally {
-            suppressWatcher = false
-        }
+        try { setSelection(pos) } finally { suppressWatcher = false }
         requestFocus()
-        postWhileActive {
-            bringPointIntoView(pos)
-            invalidate()
-        }
+        postWhileActive { bringPointIntoView(pos); invalidate() }
     }
 
     fun findNext(query: String, fromIndex: Int = selectionEnd.coerceAtLeast(0)): Int {
@@ -826,10 +531,7 @@ class EditorView @JvmOverloads constructor(
         val start = fromIndex.coerceIn(0, content.length)
         var idx = content.indexOf(query, start)
         if (idx == -1 && start > 0) idx = content.indexOf(query, 0)
-        if (idx != -1) {
-            requestFocus()
-            setSelection(idx, idx + query.length)
-        }
+        if (idx != -1) { requestFocus(); setSelection(idx, idx + query.length) }
         return idx
     }
 
@@ -839,10 +541,7 @@ class EditorView @JvmOverloads constructor(
         val start = (fromIndex - 1).coerceIn(0, content.length)
         var idx = content.lastIndexOf(query, start)
         if (idx == -1 && fromIndex < content.length) idx = content.lastIndexOf(query)
-        if (idx != -1) {
-            requestFocus()
-            setSelection(idx, idx + query.length)
-        }
+        if (idx != -1) { requestFocus(); setSelection(idx, idx + query.length) }
         return idx
     }
 
@@ -851,10 +550,7 @@ class EditorView @JvmOverloads constructor(
         val content = text?.toString() ?: return emptyList()
         val result = ArrayList<Int>()
         var idx = content.indexOf(query, 0)
-        while (idx != -1) {
-            result.add(idx)
-            idx = content.indexOf(query, idx + query.length)
-        }
+        while (idx != -1) { result.add(idx); idx = content.indexOf(query, idx + query.length) }
         return result
     }
 
@@ -863,16 +559,9 @@ class EditorView @JvmOverloads constructor(
         val s = start.coerceIn(0, len)
         val e = end.coerceIn(s, len)
         suppressWatcher = true
-        try {
-            setSelection(s, e)
-        } finally {
-            suppressWatcher = false
-        }
+        try { setSelection(s, e) } finally { suppressWatcher = false }
         requestFocus()
-        postWhileActive {
-            bringPointIntoView(e)
-            invalidate()
-        }
+        postWhileActive { bringPointIntoView(e); invalidate() }
     }
 
     fun replaceCurrentMatch(query: String, replacement: String): Boolean {
@@ -896,14 +585,8 @@ class EditorView @JvmOverloads constructor(
         val sb = StringBuilder(current.length)
         while (idx < current.length) {
             val found = current.indexOf(query, idx)
-            if (found == -1) {
-                sb.append(current, idx, current.length)
-                break
-            }
-            sb.append(current, idx, found)
-            sb.append(replacement)
-            count++
-            idx = found + query.length
+            if (found == -1) { sb.append(current, idx, current.length); break }
+            sb.append(current, idx, found); sb.append(replacement); count++; idx = found + query.length
         }
         if (count > 0) applyAtomicEdit(sb.toString(), selectionStart.coerceIn(0, sb.length))
         return count
@@ -911,77 +594,29 @@ class EditorView @JvmOverloads constructor(
 
     fun toggleCommentSelection() {
         val current = text?.toString() ?: return
-        val selStart = selectionStart.coerceIn(0, current.length)
-        val selEnd = selectionEnd.coerceIn(0, current.length)
-        val start = min(selStart, selEnd)
-        val end = max(selStart, selEnd)
-
-        val lineStart = if (start == 0) 0 else current.lastIndexOf('\n', start - 1) + 1
-        val lineEnd = current.indexOf('\n', end).let { if (it == -1) current.length else it }
-        val block = current.substring(lineStart, lineEnd)
-        val lines = block.split('\n')
-        val nonEmpty = lines.filter { it.isNotBlank() }
-        val allCommented = nonEmpty.isNotEmpty() && nonEmpty.all { it.trimStart().startsWith("//") }
-
-        val newLines = lines.map { line ->
-            if (line.isBlank()) line
-            else if (allCommented) {
-                val idx = line.indexOf("//")
-                if (idx >= 0) line.removeRange(idx, idx + 2) else line
-            } else {
-                val indentLen = line.takeWhile { it == ' ' || it == '\t' }.length
-                line.substring(0, indentLen) + "// " + line.substring(indentLen)
-            }
-        }
-
-        val newBlock = newLines.joinToString("\n")
-        val updated = current.substring(0, lineStart) + newBlock + current.substring(lineEnd)
-        val delta = newBlock.length - block.length
-        val newStart = (start + delta).coerceIn(0, updated.length)
-        val newEnd = (end + delta).coerceIn(0, updated.length)
-        applyAtomicEditWithSelection(updated, newStart, newEnd)
+        val (updated, s, e) = EditorEditActions.toggleComment(current, selectionStart, selectionEnd)
+        applyAtomicEditWithSelection(updated, s, e)
     }
 
-    fun getIdentifierAtCursor(): String? {
-        val content = text?.toString() ?: return null
-        return CppCodeAnalyzer.getIdentifierAtCursor(content, selectionStart)
-    }
-
-    fun getSelectedOrIdentifierAtCursor(): String? {
-        val content = text?.toString() ?: return null
-        return CppCodeAnalyzer.getSelectedOrIdentifierAtCursor(content, selectionStart, selectionEnd)
-    }
-
-    fun findSymbolOccurrences(name: String): List<SymbolMatch> {
-        val content = text?.toString() ?: return emptyList()
-        return CppCodeAnalyzer.findSymbolOccurrences(content, name)
-    }
-
+    fun getIdentifierAtCursor(): String? = text?.toString()?.let { CppCodeAnalyzer.getIdentifierAtCursor(it, selectionStart) }
+    fun getSelectedOrIdentifierAtCursor(): String? = text?.toString()?.let { CppCodeAnalyzer.getSelectedOrIdentifierAtCursor(it, selectionStart, selectionEnd) }
+    fun findSymbolOccurrences(name: String): List<SymbolMatch> = text?.toString()?.let { CppCodeAnalyzer.findSymbolOccurrences(it, name) } ?: emptyList()
     fun countSymbolOccurrences(name: String): Int = findSymbolOccurrences(name).size
-
-    fun listFunctionsAndIncludes(): List<NavItem> {
-        val content = text?.toString() ?: return emptyList()
-        return CppCodeAnalyzer.listFunctionsAndIncludes(content)
-    }
+    fun listFunctionsAndIncludes(): List<NavItem> = text?.toString()?.let { CppCodeAnalyzer.listFunctionsAndIncludes(it) } ?: emptyList()
 
     fun renameSymbol(oldName: String, newName: String): Int {
         val content = text?.toString() ?: return 0
-        val result = CppCodeAnalyzer.renameSymbol(content, oldName, newName)
-        if (result.replacements < 0) return -1
-        if (result.replacements > 0) {
-            val pos = selectionStart.coerceIn(0, result.text.length)
-            applyAtomicEdit(result.text, pos)
-        }
-        return result.replacements
+        val res = CppCodeAnalyzer.renameSymbol(content, oldName, newName)
+        if (res.replacements < 0) return -1
+        if (res.replacements > 0) applyAtomicEdit(res.text, selectionStart.coerceIn(0, res.text.length))
+        return res.replacements
     }
 
     fun insertAutocomplete(suggestion: String, start: Int, end: Int) {
         val current = text?.toString() ?: return
         val s = start.coerceIn(0, current.length)
         val e = end.coerceIn(s, current.length)
-        val updated = current.substring(0, s) + suggestion + current.substring(e)
-        val newCursor = (s + suggestion.length).coerceIn(0, updated.length)
-        applyAtomicEdit(updated, newCursor)
+        applyAtomicEdit(current.substring(0, s) + suggestion + current.substring(e), s + suggestion.length)
         autocomplete?.dismiss()
     }
 
@@ -989,206 +624,36 @@ class EditorView @JvmOverloads constructor(
         val current = text?.toString() ?: return
         val s = start.coerceIn(0, current.length)
         val e = end.coerceIn(s, current.length)
-        val hasClosing = e < current.length && current[e] == '>'
-        val afterIndex = if (hasClosing) e + 1 else e
-        val updated = current.substring(0, s) + header + ">" + current.substring(afterIndex)
-        val newCursor = (s + header.length + 1).coerceIn(0, updated.length)
-        applyAtomicEdit(updated, newCursor)
+        val after = if (e < current.length && current[e] == '>') e + 1 else e
+        applyAtomicEdit(current.substring(0, s) + header + ">" + current.substring(after), s + header.length + 1)
         autocomplete?.dismiss()
     }
 
-    fun dismissAutocomplete() {
-        autocomplete?.dismiss()
-    }
-
-    fun refreshCodeDecorations() {
-        scheduleDecorations()
-    }
+    fun dismissAutocomplete() = autocomplete?.dismiss()
+    fun refreshCodeDecorations() = scheduleDecorations()
 
     private fun scheduleDecorations() {
         if (isDisposed) return
         decorationRunnable?.let { decorationHandler.removeCallbacks(it) }
-        val runnable = Runnable { applyCodeDecorations() }
-        decorationRunnable = runnable
-        decorationHandler.postDelayed(runnable, 60L)
+        val r = Runnable { applyCodeDecorations() }
+        decorationRunnable = r
+        decorationHandler.postDelayed(r, 60L)
     }
 
     private fun applyCodeDecorations() {
         if (isDisposed) return
         val editable = text ?: return
         val snapshot = editable.toString()
-        val generation = ++decorationGeneration
+        val gen = ++decorationGeneration
 
-        computeFoldMap(snapshot)
+        foldController.computeFoldMap(snapshot)
+        foldController.recomputeHiddenLines(snapshot)
+        bracketMatcher.findPairNear(snapshot, selectionStart.coerceIn(0, snapshot.length))
+        bracketMatcher.applySpans(editable, { suppressWatcher = it }, { gen == decorationGeneration })
+        foldController.applyFoldSpans(editable)
 
-        val cursor = selectionStart.coerceIn(0, snapshot.length)
-        val (open, close) = findBracketPairNear(snapshot, cursor)
-        bracketMatchOpenOffset = open
-        bracketMatchCloseOffset = close
-
-        recomputeHiddenRanges()
-        applyBracketMatchSpans(editable, open, close, generation)
-        if (collapsedFoldStarts.isNotEmpty()) {
-            applyFoldSpans()
-        }
-
-        postWhileActive {
-            if (generation != decorationGeneration || isDisposed) return@postWhileActive
-            invalidate()
-        }
-    }
-
-    private fun computeFoldMap(content: String) {
-        foldMap.clear()
-        val stack = ArrayDeque<Int>()
-        val n = content.length
-        var line = 1
-        var i = 0
-        var inLineComment = false
-        var inBlockComment = false
-        var inString = false
-        var inChar = false
-        while (i < n) {
-            val c = content[i]
-            if (inLineComment) {
-                if (c == '\n') {
-                    inLineComment = false
-                    line++
-                }
-                i++
-                continue
-            }
-            if (inBlockComment) {
-                if (c == '*' && i + 1 < n && content[i + 1] == '/') {
-                    inBlockComment = false
-                    i += 2
-                    continue
-                }
-                if (c == '\n') line++
-                i++
-                continue
-            }
-            if (inString) {
-                if (c == '\\' && i + 1 < n) { i += 2; continue }
-                if (c == '\n') { inString = false; line++; i++; continue }
-                if (c == '"') inString = false
-                i++
-                continue
-            }
-            if (inChar) {
-                if (c == '\\' && i + 1 < n) { i += 2; continue }
-                if (c == '\n') { inChar = false; line++; i++; continue }
-                if (c == '\'') inChar = false
-                i++
-                continue
-            }
-            if (c == '/' && i + 1 < n && content[i + 1] == '/') { inLineComment = true; i += 2; continue }
-            if (c == '/' && i + 1 < n && content[i + 1] == '*') { inBlockComment = true; i += 2; continue }
-            if (c == '"') { inString = true; i++; continue }
-            if (c == '\'') { inChar = true; i++; continue }
-            if (c == '{') {
-                stack.addLast(line)
-            } else if (c == '}') {
-                if (stack.isNotEmpty()) {
-                    val openLine = stack.removeLast()
-                    foldMap[openLine] = i
-                }
-            }
-            if (c == '\n') line++
-            i++
-        }
-    }
-
-    private fun findBracketPairNear(content: String, cursor: Int): Pair<Int, Int> {
-        val n = content.length
-        if (n == 0) return -1 to -1
-        val candidates = intArrayOf(cursor, cursor - 1)
-        for (idx in candidates) {
-            if (idx < 0 || idx >= n) continue
-            val c = content[idx]
-            if (c !in BRACKETS) continue
-            val match = findMatching(content, idx)
-            if (match >= 0) {
-                return if (idx < match) idx to match else match to idx
-            }
-        }
-        return -1 to -1
-    }
-
-    private fun findMatching(content: String, offset: Int): Int {
-        val c = content[offset]
-        val openChar: Char
-        val closeChar: Char
-        val forward: Boolean
-        when (c) {
-            '(' -> { openChar = '('; closeChar = ')'; forward = true }
-            ')' -> { openChar = '('; closeChar = ')'; forward = false }
-            '[' -> { openChar = '['; closeChar = ']'; forward = true }
-            ']' -> { openChar = '['; closeChar = ']'; forward = false }
-            '{' -> { openChar = '{'; closeChar = '}'; forward = true }
-            '}' -> { openChar = '{'; closeChar = '}'; forward = false }
-            else -> return -1
-        }
-        var depth = 0
-        var i = offset
-        val n = content.length
-        while (i in 0 until n) {
-            val ch = content[i]
-            if (forward) {
-                if (ch == openChar) depth++
-                else if (ch == closeChar) {
-                    depth--
-                    if (depth == 0) return i
-                }
-                i++
-            } else {
-                if (ch == closeChar) depth++
-                else if (ch == openChar) {
-                    depth--
-                    if (depth == 0) return i
-                }
-                i--
-            }
-        }
-        return -1
-    }
-
-    private fun applyBracketMatchSpans(editable: Editable, open: Int, close: Int, generation: Int) {
-        suppressWatcher = true
-        try {
-            val existing = editable.getSpans(0, editable.length, BracketMatchSpan::class.java)
-            for (span in existing) editable.removeSpan(span)
-            if (generation != decorationGeneration) return
-            val len = editable.length
-            if (open in 0 until len) {
-                editable.setSpan(
-                    BracketMatchSpan(bracketMatchBgColor),
-                    open, (open + 1).coerceAtMost(len),
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-            }
-            if (close in 0 until len && close != open) {
-                editable.setSpan(
-                    BracketMatchSpan(bracketMatchBgColor),
-                    close, (close + 1).coerceAtMost(len),
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-            }
-        } finally {
-            suppressWatcher = false
-        }
-    }
-
-    private fun clearBracketMatch() {
-        bracketMatchOpenOffset = -1
-        bracketMatchCloseOffset = -1
-        val editable = text ?: return
-        suppressWatcher = true
-        try {
-            val existing = editable.getSpans(0, editable.length, BracketMatchSpan::class.java)
-            for (span in existing) editable.removeSpan(span)
-        } finally {
-            suppressWatcher = false
+        postWhileActive(0L) {
+            if (gen == decorationGeneration && !isDisposed) invalidate()
         }
     }
 
@@ -1196,8 +661,7 @@ class EditorView @JvmOverloads constructor(
         val content = text?.toString() ?: return
         val s = selectionStart.coerceIn(0, content.length)
         val e = selectionEnd.coerceIn(0, content.length)
-        val toCopy = if (e > s) content.substring(s, e)
-        else getSelectedOrIdentifierAtCursor() ?: return
+        val toCopy = if (e > s) content.substring(s, e) else getSelectedOrIdentifierAtCursor() ?: return
         clipboard.setPrimaryClip(ClipData.newPlainText("CppEditor", toCopy))
     }
 
@@ -1206,17 +670,14 @@ class EditorView @JvmOverloads constructor(
         if (clip.itemCount == 0) return
         val pasteText = clip.getItemAt(0).coerceToText(context)?.toString() ?: return
         val editable = text ?: return
-        val start = selectionStart.coerceIn(0, editable.length)
-        val end = selectionEnd.coerceIn(start, editable.length)
-        editable.replace(start, end, pasteText)
-        setSelection((start + pasteText.length).coerceIn(0, editable.length))
+        val s = selectionStart.coerceIn(0, editable.length)
+        val e = selectionEnd.coerceIn(s, editable.length)
+        editable.replace(s, e, pasteText)
+        setSelection((s + pasteText.length).coerceIn(0, editable.length))
         onDocumentModified?.invoke()
-        scheduleSyntaxHighlight()
+        syntaxController.schedule()
         scheduleDecorations()
-        postWhileActive {
-            updateGutterWidth()
-            ensureCursorVisible()
-        }
+        postWhileActive(0L) { updateGutterWidth(); ensureCursorVisible() }
     }
 
     fun adjustFontSize(deltaSp: Float) {
@@ -1229,230 +690,56 @@ class EditorView @JvmOverloads constructor(
     }
 
     fun getFontSizeSp(): Float = currentTextSizeSp
-
-    fun markDiagnostics(map: Map<Int, Int>) {
-        diagnosticLineColors.clear()
-        diagnosticLineColors.putAll(map)
-        invalidate()
-    }
-
-    fun clearDiagnostics() {
-        diagnosticLineColors.clear()
-        invalidate()
-    }
+    fun markDiagnostics(map: Map<Int, Int>) { diagnosticLineColors.clear(); diagnosticLineColors.putAll(map); invalidate() }
+    fun clearDiagnostics() { diagnosticLineColors.clear(); invalidate() }
 
     private fun scheduleAutocomplete() {
         if (isDisposed) return
         autocompleteRunnable?.let { autocompleteHandler.removeCallbacks(it) }
-        val runnable = Runnable {
-            if (!isDisposed) autocomplete?.refresh()
-        }
-        autocompleteRunnable = runnable
-        autocompleteHandler.postDelayed(runnable, 100L)
-    }
-
-    private fun scheduleSyntaxHighlight() {
-        if (isDisposed) return
-        highlightRunnable?.let { highlightHandler.removeCallbacks(it) }
-        val runnable = Runnable { applySyntaxHighlightingAsync() }
-        highlightRunnable = runnable
-        highlightHandler.postDelayed(runnable, 120L)
+        val r = Runnable { if (!isDisposed) autocomplete?.refresh() }
+        autocompleteRunnable = r
+        autocompleteHandler.postDelayed(r, 100L)
     }
 
     private fun postWhileActive(delayMillis: Long = 0L, action: () -> Unit) {
         if (isDisposed) return
         lateinit var callback: Runnable
         callback = Runnable {
-            synchronized(postedCallbacksLock) {
-                postedCallbacks.remove(callback)
-            }
+            synchronized(postedCallbacksLock) { postedCallbacks.remove(callback) }
             if (!isDisposed) action()
         }
         synchronized(postedCallbacksLock) {
             if (isDisposed) return
             postedCallbacks.add(callback)
-            val accepted = if (delayMillis > 0L) {
-                postDelayed(callback, delayMillis)
-            } else {
-                post(callback)
-            }
-            if (!accepted) postedCallbacks.remove(callback)
+            val ok = if (delayMillis > 0L) postDelayed(callback, delayMillis) else post(callback)
+            if (!ok) postedCallbacks.remove(callback)
         }
     }
 
     private fun cancelPostedCallbacks() {
-        val callbacks = synchronized(postedCallbacksLock) {
-            postedCallbacks.toList().also { postedCallbacks.clear() }
-        }
-        callbacks.forEach { removeCallbacks(it) }
-    }
-
-    private fun ensureHighlightExecutor() {
-        if (highlightExecutor.isShutdown) {
-            highlightExecutor = Executors.newSingleThreadExecutor()
-        }
-    }
-
-    private fun applySyntaxHighlightingAsync() {
-        if (isDisposed) return
-        val editable = text ?: return
-        val snapshot = editable.toString()
-        val generation = ++highlightGeneration
-        ensureHighlightExecutor()
-
-        if (snapshot.length > LARGE_FILE_THRESHOLD) {
-            val layout = this.layout ?: return
-            val firstVisible = layout.getLineForVertical(max(0, scrollY))
-            val lastVisible = layout.getLineForVertical(min(layout.height, scrollY + height))
-            val startLine = max(0, firstVisible - VISIBLE_MARGIN_LINES)
-            val endLine = min(layout.lineCount - 1, lastVisible + VISIBLE_MARGIN_LINES)
-            val startOffset = layout.getLineStart(startLine).coerceIn(0, snapshot.length)
-            val endOffset = layout.getLineEnd(endLine).coerceIn(startOffset, snapshot.length)
-            val visibleText = snapshot.substring(startOffset, endOffset)
-
-            highlightExecutor.execute {
-                val spans = CppSyntaxHighlighter.computeSpans(visibleText)
-                postWhileActive {
-                    if (generation != highlightGeneration) return@postWhileActive
-                    val current = text ?: return@postWhileActive
-                    if (current.length != snapshot.length) return@postWhileActive
-                    applySpansToRange(current, spans, startOffset, endOffset)
-                }
-            }
-        } else {
-            highlightExecutor.execute {
-                val spans = CppSyntaxHighlighter.computeSpans(snapshot)
-                postWhileActive {
-                    if (generation != highlightGeneration) return@postWhileActive
-                    val current = text ?: return@postWhileActive
-                    if (current.length != snapshot.length) return@postWhileActive
-                    applySpansToEditable(current, spans)
-                }
-            }
-        }
-    }
-
-    private fun applySpansToEditable(
-        editable: Editable,
-        spans: List<CppSyntaxHighlighter.SyntaxSpan>
-    ) {
-        suppressWatcher = true
-        try {
-            val existing = editable.getSpans(0, editable.length, CppColorSpan::class.java)
-            for (span in existing) editable.removeSpan(span)
-            val len = editable.length
-            for (s in spans) {
-                val start = s.start.coerceIn(0, len)
-                val end = s.end.coerceIn(start, len)
-                if (start < end) {
-                    editable.setSpan(
-                        CppColorSpan(s.color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                }
-            }
-        } finally {
-            suppressWatcher = false
-        }
-    }
-
-    private fun applySpansToRange(
-        editable: Editable,
-        spans: List<CppSyntaxHighlighter.SyntaxSpan>,
-        baseOffset: Int,
-        endOffset: Int
-    ) {
-        suppressWatcher = true
-        try {
-            val existing = editable.getSpans(baseOffset, endOffset, CppColorSpan::class.java)
-            for (span in existing) editable.removeSpan(span)
-            val len = editable.length
-            for (s in spans) {
-                val start = (s.start + baseOffset).coerceIn(0, len)
-                val end = (s.end + baseOffset).coerceIn(start, len)
-                if (start < end) {
-                    editable.setSpan(
-                        CppColorSpan(s.color), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                }
-            }
-        } finally {
-            suppressWatcher = false
-        }
-    }
-
-    private class CppColorSpan(color: Int) : ForegroundColorSpan(color)
-    private class BracketMatchSpan(color: Int) : BackgroundColorSpan(color)
-    private class FoldZeroHeightSpan : LineHeightSpan {
-        override fun chooseHeight(
-            text: CharSequence?,
-            start: Int,
-            end: Int,
-            spanstartv: Int,
-            v: Int,
-            fm: Paint.FontMetricsInt
-        ) {
-            fm.ascent = 0
-            fm.descent = 0
-            fm.top = 0
-            fm.bottom = 0
-            fm.leading = 0
-        }
-    }
-
-    private class FoldCollapseSpan(
-        private val bgColor: Int,
-        private val textColor: Int
-    ) : ReplacementSpan() {
-        private val label = " ... }"
-        override fun getSize(
-            paint: Paint,
-            text: CharSequence?,
-            start: Int,
-            end: Int,
-            fm: Paint.FontMetricsInt?
-        ): Int = (paint.measureText(label) + 12f).toInt()
-
-        override fun draw(
-            canvas: Canvas,
-            text: CharSequence?,
-            start: Int,
-            end: Int,
-            x: Float,
-            top: Int,
-            y: Int,
-            bottom: Int,
-            paint: Paint
-        ) {
-            val width = paint.measureText(label) + 12f
-            val prevColor = paint.color
-            paint.color = bgColor
-            canvas.drawRoundRect(x, top.toFloat() + 2f, x + width, bottom.toFloat() - 2f, 6f, 6f, paint)
-            paint.color = textColor
-            canvas.drawText(label, x + 6f, y.toFloat(), paint)
-            paint.color = prevColor
-        }
+        val list = synchronized(postedCallbacksLock) { postedCallbacks.toList().also { postedCallbacks.clear() } }
+        list.forEach { removeCallbacks(it) }
     }
 
     private fun updateMetrics() {
-        val textSizePx = paint.textSize
-        if (textSizePx > 0f) {
-            lineNumberPaint.textSize = textSizePx * 0.85f
-            activeLineNumberPaint.textSize = textSizePx * 0.85f
-            foldMarkerPaint.textSize = textSizePx * 0.9f
+        val px = paint.textSize
+        if (px > 0f) {
+            lineNumberPaint.textSize = px * 0.85f
+            activeLineNumberPaint.textSize = px * 0.85f
+            foldMarkerPaint.textSize = px * 0.9f
         }
-        spaceWidth = paint.measureText(" ").let { if (it > 0f) it else textSizePx * 0.6f }
+        spaceWidth = paint.measureText(" ").let { if (it > 0f) it else px * 0.6f }
     }
 
     private fun updateGutterWidth() {
-        val lines = max(1, lineCount)
-        val digits = lines.toString().length
+        val digits = max(1, lineCount).toString().length
         val sample = "9".repeat(digits)
         lineNumberPaint.getTextBounds(sample, 0, sample.length, lineNumberRect)
         val newWidth = foldTouchWidthPx + gutterLeftMarginPx + lineNumberRect.width() + gutterRightGapPx
-        val desiredLeftPadding = newWidth + textAfterGutterGapPx
-        if (newWidth != lineNumberWidth || paddingLeft != desiredLeftPadding) {
+        val desiredPad = newWidth + textAfterGutterGapPx
+        if (newWidth != lineNumberWidth || paddingLeft != desiredPad) {
             lineNumberWidth = newWidth
-            setPadding(desiredLeftPadding, paddingTop, paddingRight, paddingBottom)
+            setPadding(desiredPad, paddingTop, paddingRight, paddingBottom)
         }
     }
 
@@ -1460,22 +747,12 @@ class EditorView @JvmOverloads constructor(
         super.onSizeChanged(w, h, oldw, oldh)
         updateMetrics()
         updateGutterWidth()
-        postWhileActive {
-            invalidate()
-            ensureCursorVisible()
-            postWhileActive(100L) { ensureCursorVisible() }
-        }
+        postWhileActive(0L) { invalidate(); ensureCursorVisible() }
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        if (changed) {
-            updateGutterWidth()
-            postWhileActive {
-                invalidate()
-                ensureCursorVisible()
-            }
-        }
+        if (changed) { updateGutterWidth(); postWhileActive(0L) { invalidate(); ensureCursorVisible() } }
     }
 
     private fun getLineIndentLevel(layout: android.text.Layout, text: CharSequence, line: Int): Int {
@@ -1485,84 +762,62 @@ class EditorView @JvmOverloads constructor(
         var i = start
         while (i < end) {
             val ch = text[i]
-            if (ch == ' ') spaces += 1
-            else if (ch == '\t') spaces += 4
-            else break
+            if (ch == ' ') spaces += 1 else if (ch == '\t') spaces += 4 else break
             i++
         }
         return spaces / 4
     }
 
     override fun onDraw(canvas: Canvas) {
-        val layout = layout
-        if (layout == null) {
-            super.onDraw(canvas)
-            return
-        }
+        val layout = layout ?: run { super.onDraw(canvas); return }
 
         val scrollYPos = scrollY
         val scrollXPos = scrollX
         val padTop = compoundPaddingTop
         val padLeft = compoundPaddingLeft
-
         val contentText = text ?: ""
-        val cursorOffset = selectionStart.coerceIn(0, contentText.length)
-        val cursorLine = layout.getLineForOffset(cursorOffset)
+        val cursorLine = layout.getLineForOffset(selectionStart.coerceIn(0, contentText.length))
 
-        val layoutHeight = layout.height
         val topY = (scrollYPos - padTop).coerceAtLeast(0)
-        val bottomY = (scrollYPos + height - padTop).coerceAtMost(layoutHeight)
-        val lineCount = layout.lineCount
-        val firstVisible = layout.getLineForVertical(topY).coerceIn(0, max(0, lineCount - 1))
-        val lastVisible = layout.getLineForVertical(bottomY).coerceIn(firstVisible, max(0, lineCount - 1))
+        val bottomY = (scrollYPos + height - padTop).coerceAtMost(layout.height)
+        val firstVisible = layout.getLineForVertical(topY).coerceIn(0, max(0, layout.lineCount - 1))
+        val lastVisible = layout.getLineForVertical(bottomY).coerceIn(firstVisible, max(0, layout.lineCount - 1))
 
         for (line in firstVisible..lastVisible) {
             val diagColor = diagnosticLineColors[line + 1] ?: continue
-            val lineTop = (padTop + layout.getLineTop(line) - scrollYPos).toFloat()
-            val lineBottom = (padTop + layout.getLineBottom(line) - scrollYPos).toFloat()
             diagnosticBgPaint.color = (diagColor and 0x00FFFFFF) or 0x30000000
             canvas.drawRect(
                 lineNumberWidth.toFloat(),
-                lineTop,
+                (padTop + layout.getLineTop(line) - scrollYPos).toFloat(),
                 width.toFloat(),
-                lineBottom,
+                (padTop + layout.getLineBottom(line) - scrollYPos).toFloat(),
                 diagnosticBgPaint
             )
         }
 
         val activeLineTop = padTop + layout.getLineTop(cursorLine) - scrollYPos
         val activeLineBottom = padTop + layout.getLineBottom(cursorLine) - scrollYPos
-        canvas.drawRect(
-            lineNumberWidth.toFloat(),
-            activeLineTop.toFloat(),
-            width.toFloat(),
-            activeLineBottom.toFloat(),
-            activeLineFillPaint
-        )
+        canvas.drawRect(lineNumberWidth.toFloat(), activeLineTop.toFloat(), width.toFloat(), activeLineBottom.toFloat(), activeLineFillPaint)
 
         val cursorIndent = getLineIndentLevel(layout, contentText, cursorLine)
         val activeBlockLevel = cursorIndent - 1
         var blockStart = cursorLine
         var blockEnd = cursorLine
-
         if (activeBlockLevel >= 0) {
             val targetIndent = activeBlockLevel + 1
             while (blockStart > 0 && getLineIndentLevel(layout, contentText, blockStart - 1) >= targetIndent) blockStart--
-            while (blockEnd + 1 < lineCount && getLineIndentLevel(layout, contentText, blockEnd + 1) >= targetIndent) blockEnd++
+            while (blockEnd + 1 < layout.lineCount && getLineIndentLevel(layout, contentText, blockEnd + 1) >= targetIndent) blockEnd++
         }
 
         for (line in firstVisible..lastVisible) {
             val indent = getLineIndentLevel(layout, contentText, line)
             if (indent <= 0) continue
-
             val lineTop = (padTop + layout.getLineTop(line) - scrollYPos).toFloat()
             val lineBottom = (padTop + layout.getLineBottom(line) - scrollYPos).toFloat()
             val baseX = (padLeft - scrollXPos).toFloat()
-
             for (level in 0 until indent) {
                 val x = baseX + (level * 4 * spaceWidth) + dpToPx(0.5f)
-                val isActive = level == activeBlockLevel && line in blockStart..blockEnd
-                guidePaint.color = if (isActive) activeGuideColor else guideColor
+                guidePaint.color = if (level == activeBlockLevel && line in blockStart..blockEnd) activeGuideColor else guideColor
                 canvas.drawLine(x, lineTop, x, lineBottom, guidePaint)
             }
         }
@@ -1570,88 +825,66 @@ class EditorView @JvmOverloads constructor(
         super.onDraw(canvas)
 
         val gutterRight = lineNumberWidth.toFloat()
-        val markerCenterX = foldTouchWidthPx * 0.5f
-        val numberRight = gutterRight - gutterRightGapPx
         canvas.save()
         canvas.clipRect(0f, 0f, gutterRight, height.toFloat())
         canvas.drawColor(gutterBgColor)
-
         canvas.drawRect(0f, activeLineTop.toFloat(), gutterRight, activeLineBottom.toFloat(), activeLineFillPaint)
         canvas.drawRect(0f, activeLineTop.toFloat(), dpToPx(3f), activeLineBottom.toFloat(), activeLineAccentPaint)
+        canvas.drawLine(gutterRight - dpToPx(0.5f), 0f, gutterRight - dpToPx(0.5f), height.toFloat(), gutterBorderPaint)
 
-        canvas.drawLine(
-            gutterRight - dpToPx(0.5f), 0f,
-            gutterRight - dpToPx(0.5f), height.toFloat(),
-            gutterBorderPaint
+        foldController.drawGutterFoldMarkers(
+            canvas = canvas,
+            layout = layout,
+            firstVisible = firstVisible,
+            lastVisible = lastVisible,
+            padTop = padTop,
+            scrollYPos = scrollYPos,
+            markerCenterX = foldTouchWidthPx * 0.5f,
+            numberRight = gutterRight - gutterRightGapPx,
+            activeLine = cursorLine,
+            normalPaint = lineNumberPaint,
+            activePaint = activeLineNumberPaint,
+            markerPaint = foldMarkerPaint
         )
-
-        for (line in firstVisible..lastVisible) {
-            if (line < 0 || line >= lineCount) continue
-            val baseline = (padTop + layout.getLineBaseline(line) - scrollYPos).toFloat()
-            val lineNumber = line + 1
-            val numberStr = lineNumber.toString()
-            val numberPaint = if (line == cursorLine) activeLineNumberPaint else lineNumberPaint
-            canvas.drawText(numberStr, numberRight, baseline, numberPaint)
-
-            if (foldMap.containsKey(lineNumber)) {
-                val collapsed = collapsedFoldStarts.contains(lineNumber)
-                val marker = if (collapsed) "▸" else "▾"
-                canvas.drawText(marker, markerCenterX, baseline, foldMarkerPaint)
-            }
-        }
         canvas.restore()
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        highlightGeneration++
         decorationGeneration++
         cancelPostedCallbacks()
         autocompleteHandler.removeCallbacksAndMessages(null)
         autocompleteRunnable = null
         autocomplete?.dismiss()
-        highlightHandler.removeCallbacksAndMessages(null)
-        highlightRunnable = null
         decorationHandler.removeCallbacksAndMessages(null)
         decorationRunnable = null
-        scrollHighlightPending = false
-        if (!highlightExecutor.isShutdown) highlightExecutor.shutdownNow()
+        syntaxController.cleanup()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (!isDisposed) ensureHighlightExecutor()
+        if (!isDisposed) syntaxController.onAttached()
     }
 
     fun cleanup() {
         if (isDisposed) return
         isDisposed = true
-        highlightGeneration++
         decorationGeneration++
         cancelPostedCallbacks()
         autocompleteHandler.removeCallbacksAndMessages(null)
         autocompleteRunnable = null
         autocomplete?.dismiss()
-        highlightHandler.removeCallbacksAndMessages(null)
-        highlightRunnable = null
         decorationHandler.removeCallbacksAndMessages(null)
         decorationRunnable = null
-        if (!highlightExecutor.isShutdown) highlightExecutor.shutdownNow()
+        syntaxController.cleanup()
     }
 
     private fun dpToPx(dp: Float): Float = dp * resources.displayMetrics.density
-
-    private fun spToPx(sp: Float): Float = TypedValue.applyDimension(
-        TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics
-    )
+    private fun spToPx(sp: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
 
     companion object {
-        private val BRACKETS = charArrayOf('(', ')', '[', ']', '{', '}')
+        private const val ACTION_RENAME = 1001
+        private const val ACTION_COPY = 1002
+        private const val ACTION_PASTE = 1003
     }
 }
-
-private const val ACTION_RENAME = 1001
-private const val ACTION_COPY = 1002
-private const val ACTION_PASTE = 1003
-private const val LARGE_FILE_THRESHOLD = 50_000
-private const val VISIBLE_MARGIN_LINES = 30
