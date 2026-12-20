@@ -75,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ivActiveFileIcon: ImageView
     private lateinit var tvActiveFile: TextView
     private lateinit var ivModifiedIndicator: ImageView
+    private lateinit var tvStatusBar: TextView
 
     private lateinit var tvConsoleOutput: TextView
     private lateinit var consoleScroll: ScrollView
@@ -84,6 +85,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvFontSize: TextView
 
     private var lastConsoleAction: (() -> Unit)? = null
+    private var cursorLine = 1
+    private var cursorCol = 1
+    private var diagnosticErrorCount = 0
+    private var diagnosticWarningCount = 0
 
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
@@ -119,6 +124,7 @@ class MainActivity : AppCompatActivity() {
         editorView = findViewById(R.id.editorView)
         val quickBar = findViewById<RecyclerView>(R.id.quickBar)
         val btnOpen = findViewById<Button>(R.id.btnOpen)
+        val btnSearchTop = findViewById<View>(R.id.btnSearchTop)
         val btnSave = findViewById<Button>(R.id.btnSave)
         val btnCompile = findViewById<Button>(R.id.btnCompile)
         val btnLeftDrawer = findViewById<View>(R.id.btnLeftDrawer)
@@ -129,6 +135,7 @@ class MainActivity : AppCompatActivity() {
         ivActiveFileIcon = findViewById(R.id.ivActiveFileIcon)
         tvActiveFile = findViewById(R.id.tvActiveFile)
         ivModifiedIndicator = findViewById(R.id.tvModifiedIndicator)
+        tvStatusBar = findViewById(R.id.tvStatusBar)
 
         tvConsoleOutput = findViewById(R.id.tvConsoleOutput)
         consoleScroll = findViewById(R.id.consoleScroll)
@@ -147,6 +154,14 @@ class MainActivity : AppCompatActivity() {
         editorTabsScroll = findViewById(R.id.editorTabsScroll)
         tabContainer = findViewById(R.id.tabContainer)
         explorerContainer = findViewById(R.id.explorerContainer)
+
+        btnSearchTop.setOnClickListener { /* sin función por ahora */ }
+
+        editorView.onCursorChanged = { line, col ->
+            cursorLine = line
+            cursorCol = col
+            updateStatusBar()
+        }
 
         fileExplorer = FileExplorerDialog(this) { file, content ->
             currentFile = file
@@ -180,6 +195,8 @@ class MainActivity : AppCompatActivity() {
             setModifiedIndicator(false)
             renderSessionTabs()
         }
+        editorView.notifyCursorPosition()
+        updateStatusBar()
         tvFontSize.text = "${editorView.getFontSizeSp().toInt()}sp"
 
         editorView.onDocumentModified = {
@@ -254,6 +271,9 @@ class MainActivity : AppCompatActivity() {
             tvConsoleOutput.text = ""
             diagnosticLines.clear()
             diagnosticRank.clear()
+            diagnosticErrorCount = 0
+            diagnosticWarningCount = 0
+            updateStatusBar()
             editorView.clearDiagnostics()
         }
 
@@ -346,6 +366,7 @@ class MainActivity : AppCompatActivity() {
                     editorView.setSelection(cursor.coerceIn(0, len))
                 }
                 editorView.scrollTo(sx, sy)
+                editorView.notifyCursorPosition()
                 editorView.ensureCursorVisibleNow()
             }
         }
@@ -458,6 +479,9 @@ class MainActivity : AppCompatActivity() {
         editorView.dismissAutocomplete()
         diagnosticLines.clear()
         diagnosticRank.clear()
+        diagnosticErrorCount = 0
+        diagnosticWarningCount = 0
+        updateStatusBar()
         editorView.clearDiagnostics()
 
         currentTab()?.content = editorView.text?.toString() ?: ""
@@ -499,7 +523,7 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(35)
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)
                 ).apply { rightMargin = dp(4) }
                 setBackgroundResource(if (selected) R.drawable.bg_tab_active else R.drawable.bg_tab_inactive)
                 setPadding(dp(10), 0, dp(6), dp(2))
@@ -993,10 +1017,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateActiveTabName(name: String) {
-        tvActiveFile.text = name
+        tvActiveFile.text = "Workspace"
         ivActiveFileIcon.setImageResource(
             if (isCppFileName(name)) R.drawable.ic_cpp else R.drawable.ic_file
         )
+        updateStatusBar()
+    }
+
+    private fun updateStatusBar() {
+        if (!::tvStatusBar.isInitialized) return
+        val lang = if (isCppFileName(currentTab()?.name ?: "main.cpp")) "C++" else "TEXT"
+        val errLabel = if (diagnosticErrorCount == 1) "1 error" else "$diagnosticErrorCount errors"
+        val warnLabel = if (diagnosticWarningCount == 1) "1 warning" else "$diagnosticWarningCount warnings"
+        tvStatusBar.text = "Line $cursorLine, Col $cursorCol • UTF-8 • $lang • $errLabel, $warnLabel"
     }
 
     private fun setModifiedIndicator(modified: Boolean) {
@@ -1043,6 +1076,11 @@ class MainActivity : AppCompatActivity() {
             if (diag != null) {
                 val color = colorForSeverity(diag.severity)
                 addDiagnosticLine(diag.line, diag.severity, color)
+                if (diag.severity == "error" || diag.severity == "fatal error") {
+                    diagnosticErrorCount++
+                } else if (diag.severity == "warning") {
+                    diagnosticWarningCount++
+                }
 
                 val displayLine = "[$timestamp] $rawLine\n"
                 val sb = SpannableStringBuilder(displayLine)
@@ -1063,6 +1101,7 @@ class MainActivity : AppCompatActivity() {
                 tvConsoleOutput.append("[$timestamp] $rawLine\n")
             }
         }
+        updateStatusBar()
         if (diagnosticLines.isNotEmpty()) {
             editorView.markDiagnostics(diagnosticLines)
         }
