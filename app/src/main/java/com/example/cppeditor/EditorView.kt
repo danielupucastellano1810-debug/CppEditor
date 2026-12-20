@@ -28,7 +28,6 @@ import android.view.MotionEvent
 import androidx.appcompat.widget.AppCompatEditText
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -127,7 +126,6 @@ class EditorView @JvmOverloads constructor(
 
     private val diagnosticLineColors = HashMap<Int, Int>()
 
-    // Folding: línea (1-based del '{') -> offset del '}' emparejado
     private val foldMap = HashMap<Int, Int>()
     private val collapsedFoldStarts = HashSet<Int>()
     private val hiddenLineRanges = ArrayList<Pair<Int, Int>>()
@@ -388,14 +386,43 @@ class EditorView @JvmOverloads constructor(
     }
 
     private fun toggleFold(foldStartLine: Int) {
-        if (collapsedFoldStarts.contains(foldStartLine)) {
+        val wasCollapsed = collapsedFoldStarts.contains(foldStartLine)
+        if (wasCollapsed) {
             collapsedFoldStarts.remove(foldStartLine)
         } else {
             collapsedFoldStarts.add(foldStartLine)
         }
         recomputeHiddenRanges()
         applyFoldSpans()
-        invalidate()
+
+        // Al expandir, DynamicLayout/StaticLayout cachea alturas de LineHeightSpan;
+        // re-aplicar el Editable con suppressWatcher limpia el caché sin tocar el historial.
+        if (wasCollapsed) {
+            val editable = text
+            if (editable != null) {
+                val selStart = selectionStart.coerceIn(0, editable.length)
+                val selEnd = selectionEnd.coerceIn(selStart, editable.length)
+                suppressWatcher = true
+                try {
+                    setText(editable, BufferType.EDITABLE)
+                    setSelection(selStart, selEnd)
+                } finally {
+                    suppressWatcher = false
+                }
+                applyBracketMatchSpans(
+                    text ?: editable,
+                    bracketMatchOpenOffset,
+                    bracketMatchCloseOffset,
+                    decorationGeneration
+                )
+            }
+        }
+
+        requestLayout()
+        postWhileActive {
+            updateGutterWidth()
+            invalidate()
+        }
     }
 
     private fun recomputeHiddenRanges() {
@@ -434,15 +461,14 @@ class EditorView @JvmOverloads constructor(
                 val endLineIdx = lineForOffset(endOffset).coerceIn(startLineIdx, layout.lineCount - 1)
                 if (endLineIdx <= startLineIdx) continue
 
-                val lineStartText = content.substring(
-                    layout.getLineStart(startLineIdx),
-                    layout.getLineEnd(startLineIdx)
-                )
+                val lineStartOffset = layout.getLineStart(startLineIdx)
+                val lineEndOffset = layout.getLineEnd(startLineIdx)
+                val lineStartText = content.substring(lineStartOffset, lineEndOffset)
                 val braceRel = lineStartText.indexOf('{')
                 val collapseStart = if (braceRel >= 0) {
-                    (layout.getLineStart(startLineIdx) + braceRel + 1).coerceAtMost(endOffset)
+                    (lineStartOffset + braceRel + 1).coerceAtMost(endOffset)
                 } else {
-                    layout.getLineEnd(startLineIdx).coerceAtMost(endOffset)
+                    lineEndOffset.coerceAtMost(endOffset)
                 }
                 val collapseEnd = (endOffset + 1).coerceAtMost(editable.length)
                 if (collapseStart < collapseEnd) {
@@ -453,14 +479,14 @@ class EditorView @JvmOverloads constructor(
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                 }
-                if (startLineIdx + 1 <= endLineIdx) {
-                    val hiddenStart = layout.getLineStart(startLineIdx + 1)
-                    val hiddenEnd = layout.getLineEnd(endLineIdx)
-                    if (hiddenStart < hiddenEnd) {
+                for (hiddenIdx in (startLineIdx + 1)..endLineIdx) {
+                    val hStart = layout.getLineStart(hiddenIdx)
+                    val hEnd = layout.getLineEnd(hiddenIdx)
+                    if (hStart < hEnd) {
                         editable.setSpan(
                             FoldZeroHeightSpan(),
-                            hiddenStart,
-                            hiddenEnd,
+                            hStart,
+                            hEnd,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
                     }
@@ -473,7 +499,8 @@ class EditorView @JvmOverloads constructor(
 
     private fun lineForOffset(offset: Int): Int {
         val content = text ?: return 0
-        val safe = offset.coerceIn(0, content.length)
+        val len = content.length
+        val safe = offset.coerceIn(0, len)
         var line = 0
         for (i in 0 until safe) {
             if (content[i] == '\n') line++
@@ -1001,7 +1028,9 @@ class EditorView @JvmOverloads constructor(
 
         recomputeHiddenRanges()
         applyBracketMatchSpans(editable, open, close, generation)
-        applyFoldSpans()
+        if (collapsedFoldStarts.isNotEmpty()) {
+            applyFoldSpans()
+        }
 
         postWhileActive {
             if (generation != decorationGeneration || isDisposed) return@postWhileActive
@@ -1360,7 +1389,7 @@ class EditorView @JvmOverloads constructor(
             end: Int,
             spanstartv: Int,
             v: Int,
-            fm: android.graphics.Paint.FontMetricsInt
+            fm: Paint.FontMetricsInt
         ) {
             fm.ascent = 0
             fm.descent = 0
@@ -1374,14 +1403,14 @@ class EditorView @JvmOverloads constructor(
         private val bgColor: Int,
         private val textColor: Int
     ) : ReplacementSpan() {
-        private val label = " ... } "
+        private val label = " ... }"
         override fun getSize(
             paint: Paint,
             text: CharSequence?,
             start: Int,
             end: Int,
             fm: Paint.FontMetricsInt?
-        ): Int = paint.measureText(label).toInt()
+        ): Int = (paint.measureText(label) + 12f).toInt()
 
         override fun draw(
             canvas: Canvas,
@@ -1394,12 +1423,12 @@ class EditorView @JvmOverloads constructor(
             bottom: Int,
             paint: Paint
         ) {
-            val width = paint.measureText(label)
+            val width = paint.measureText(label) + 12f
             val prevColor = paint.color
             paint.color = bgColor
             canvas.drawRoundRect(x, top.toFloat() + 2f, x + width, bottom.toFloat() - 2f, 6f, 6f, paint)
             paint.color = textColor
-            canvas.drawText(label, x, y.toFloat(), paint)
+            canvas.drawText(label, x + 6f, y.toFloat(), paint)
             paint.color = prevColor
         }
     }
