@@ -127,7 +127,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#1B283E" />
+            android:background="@color/border_subtle" />
 
         <HorizontalScrollView
             android:id="@+id/editorTabsScroll"
@@ -151,14 +151,14 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#1B283E" />
+            android:background="@color/border_subtle" />
 
         <com.example.cppeditor.EditorView
             android:id="@+id/editorView"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:background="#090D14"
+            android:background="@color/bg_editor"
             android:gravity="top|start"
             android:inputType="textMultiLine|textNoSuggestions"
             android:scrollbars="vertical|horizontal"
@@ -167,7 +167,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#1B283E" />
+            android:background="@color/border_subtle" />
 
         <TextView
             android:id="@+id/tvStatusBar"
@@ -178,22 +178,22 @@
             android:paddingEnd="10dp"
             android:singleLine="true"
             android:ellipsize="end"
-            android:background="#0B111C"
+            android:background="@color/bg_dark"
             android:fontFamily="monospace"
             android:text="Line 1, Col 1 • UTF-8 • C++ • 0 errors, 0 warnings"
-            android:textColor="#9FB0C9"
+            android:textColor="@color/text_secondary"
             android:textSize="10.5sp" />
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#1B283E" />
+            android:background="@color/border_subtle" />
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/quickBar"
             android:layout_width="match_parent"
             android:layout_height="46dp"
-            android:background="#0B111C"
+            android:background="@color/bg_dark"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:paddingTop="4dp"
