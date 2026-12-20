@@ -31,6 +31,7 @@ class EditorView @JvmOverloads constructor(
 
     var onDocumentModified: (() -> Unit)? = null
     var onRequestRenameSymbol: ((String) -> Unit)? = null
+    var onCursorChanged: ((Int, Int) -> Unit)? = null
 
     private var suppressWatcher = false
     private var lastKnownTextLength = 0
@@ -53,8 +54,8 @@ class EditorView @JvmOverloads constructor(
         postWhileActive = { delay, action -> postWhileActive(delay, action) }
     )
 
-    private val editorBgColor = Color.parseColor("#121316")
-    private val activeLineColor = Color.parseColor("#1B1F27")
+    private val editorBgColor = Color.parseColor("#16191F")
+    private val activeLineColor = Color.parseColor("#1F242E")
     private val activeLineAccentColor = Color.parseColor("#4FB3C8")
     private val gutterBgColor = Color.parseColor("#121316")
     private val gutterBorderColor = Color.parseColor("#232832")
@@ -183,6 +184,7 @@ class EditorView @JvmOverloads constructor(
                 if (forceBreak) historyManager.breakBlock()
 
                 lastKnownTextLength = s.length
+                notifyCursorPosition(selectionStart)
                 onDocumentModified?.invoke()
                 syntaxController.schedule()
                 scheduleAutocomplete()
@@ -295,6 +297,7 @@ class EditorView @JvmOverloads constructor(
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
         if (!editorInitialized || isDisposed) return
+        notifyCursorPosition(selStart)
         if (!suppressWatcher && !isTyping) {
             historyManager.breakBlock()
             autocomplete?.dismiss()
@@ -315,6 +318,21 @@ class EditorView @JvmOverloads constructor(
         super.onFocusChanged(focused, direction, previouslyFocusedRect)
         if (!editorInitialized || isDisposed) return
         if (!focused) autocomplete?.dismiss()
+    }
+
+    fun notifyCursorPosition(offset: Int = selectionStart) {
+        val content = text?.toString() ?: ""
+        val safe = offset.coerceIn(0, content.length)
+        var line = 1
+        var lineStart = 0
+        for (i in 0 until safe) {
+            if (content[i] == '\n') {
+                line++
+                lineStart = i + 1
+            }
+        }
+        val col = (safe - lineStart) + 1
+        onCursorChanged?.invoke(line, col)
     }
 
     private fun ensureCursorVisible() {
@@ -343,6 +361,7 @@ class EditorView @JvmOverloads constructor(
         } finally {
             suppressWatcher = false
         }
+        notifyCursorPosition()
         scheduleDecorations()
         postWhileActive {
             updateGutterWidth()
@@ -359,6 +378,7 @@ class EditorView @JvmOverloads constructor(
         } finally {
             suppressWatcher = false
         }
+        notifyCursorPosition()
         foldController.clear()
         bracketMatcher.clear(text) { suppressWatcher = it }
         syntaxController.schedule()
@@ -401,6 +421,7 @@ class EditorView @JvmOverloads constructor(
         } finally {
             suppressWatcher = false
         }
+        notifyCursorPosition()
         onDocumentModified?.invoke()
         syntaxController.schedule()
         scheduleDecorations()
@@ -422,6 +443,7 @@ class EditorView @JvmOverloads constructor(
         } finally {
             suppressWatcher = false
         }
+        notifyCursorPosition()
         onDocumentModified?.invoke()
         syntaxController.schedule()
         scheduleDecorations()
@@ -444,6 +466,7 @@ class EditorView @JvmOverloads constructor(
         } finally {
             suppressWatcher = false
         }
+        notifyCursorPosition()
         onDocumentModified?.invoke()
         syntaxController.schedule()
         scheduleDecorations()
@@ -520,6 +543,7 @@ class EditorView @JvmOverloads constructor(
         val pos = (offset + column.coerceIn(0, lines.getOrElse(clampedLine - 1) { "" }.length)).coerceIn(0, content.length)
         suppressWatcher = true
         try { setSelection(pos) } finally { suppressWatcher = false }
+        notifyCursorPosition(pos)
         requestFocus()
         postWhileActive { bringPointIntoView(pos); invalidate() }
     }
@@ -559,6 +583,7 @@ class EditorView @JvmOverloads constructor(
         val e = end.coerceIn(s, len)
         suppressWatcher = true
         try { setSelection(s, e) } finally { suppressWatcher = false }
+        notifyCursorPosition(s)
         requestFocus()
         postWhileActive { bringPointIntoView(e); invalidate() }
     }
@@ -673,6 +698,7 @@ class EditorView @JvmOverloads constructor(
         val e = selectionEnd.coerceIn(s, editable.length)
         editable.replace(s, e, pasteText)
         setSelection((s + pasteText.length).coerceIn(0, editable.length))
+        notifyCursorPosition()
         onDocumentModified?.invoke()
         syntaxController.schedule()
         scheduleDecorations()
