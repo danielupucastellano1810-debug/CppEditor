@@ -160,7 +160,7 @@ class EditorAutocomplete(
             setPadding(dp(8), dp(2), dp(8), dp(2))
 
             val badge = TextView(context).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(30), ViewGroup.LayoutParams.WRAP_CONTENT)
+                layoutParams = LinearLayout.LayoutParams(dp(32), ViewGroup.LayoutParams.WRAP_CONTENT)
                 textSize = 10f
                 typeface = Typeface.MONOSPACE
                 maxLines = 1
@@ -196,20 +196,25 @@ class EditorAutocomplete(
     private fun badgeFor(detail: String): Pair<String, Int> {
         val d = detail.lowercase()
         return when {
-            "func" in d || "()" in d -> "fn" to Color.parseColor("#67C7FF")
-            "container" in d || "type" in d || "stream" in d -> "std" to Color.parseColor("#5CD6A9")
-            "workspace" in d -> "ws" to Color.parseColor("#F2B866")
-            else -> "sym" to Color.parseColor("#B49CFF")
+            d.startsWith("keyword") -> "kw" to Color.parseColor("#E06C75")
+            d.startsWith("var ") -> "var" to Color.parseColor("#E5C07B")
+            d.startsWith("method") || "func" in d || "()" in d -> "fn" to Color.parseColor("#61AFEF")
+            "container" in d || "type" in d || "stream" in d || "manip" in d -> "std" to Color.parseColor("#56B6C2")
+            "workspace" in d -> "ws" to Color.parseColor("#D19A66")
+            else -> "sym" to Color.parseColor("#C678DD")
         }
     }
 
     private fun compactDetail(detail: String): String {
         return detail
+            .removePrefix("keyword")
+            .removePrefix("method ")
             .replace("container ", "")
             .replace("stream ", "")
             .replace("func ", "")
             .replace("type ", "")
             .replace("manip ", "")
+            .trim()
     }
 
     private fun applySuggestion(item: Item) {
