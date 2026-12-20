@@ -49,6 +49,7 @@ class EditorAutocomplete(
         )
         isModal = false
         inputMethodMode = ListPopupWindow.INPUT_METHOD_NEEDED
+        setAnimationStyle(0)
     }
 
     private val adapter = object : ArrayAdapter<Item>(context, 0, items) {
@@ -162,14 +163,20 @@ class EditorAutocomplete(
         val popupWidth = dp(280).coerceAtMost((editor.width - dp(16)).coerceAtLeast(dp(180)))
         val popupHeight = (visibleRows * rowH) + dp(8)
 
+        val newX = computeHorizontalOffset(cursor, popupWidth)
+        val newY = computeVerticalOffset(cursor, popupHeight)
+
+        val positionChanged = popup.horizontalOffset != newX || popup.verticalOffset != newY
+        if (popup.isShowing && (popup.width != popupWidth || popup.height != popupHeight || positionChanged)) {
+            popup.dismiss()
+        }
+
         popup.width = popupWidth
         popup.height = popupHeight
-        popup.horizontalOffset = computeHorizontalOffset(cursor, popupWidth)
-        popup.verticalOffset = computeVerticalOffset(cursor, popupHeight)
+        popup.horizontalOffset = newX
+        popup.verticalOffset = newY
 
-        if (popup.isShowing) {
-            popup.show()
-        } else {
+        if (!popup.isShowing) {
             popup.show()
         }
     }
@@ -274,7 +281,6 @@ class EditorAutocomplete(
         val lineTopInEditor = editor.paddingTop + layout.getLineTop(line) - editor.scrollY
         val lineBottomInEditor = editor.paddingTop + layout.getLineBottom(line) - editor.scrollY
 
-        // ListPopupWindow ancla por defecto en la base de `editor` (editor.height).
         val offsetBelow = (lineBottomInEditor - editor.height) + dp(2)
         val spaceBelow = editor.height - lineBottomInEditor
 
