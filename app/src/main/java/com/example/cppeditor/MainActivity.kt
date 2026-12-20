@@ -69,6 +69,7 @@ class MainActivity : AppCompatActivity() {
 
     private val sessionTabs = ArrayList<SessionTab>()
     private lateinit var tabContainer: LinearLayout
+    private lateinit var editorTabsScroll: HorizontalScrollView
     private lateinit var explorerContainer: LinearLayout
 
     private lateinit var tvActiveFile: TextView
@@ -141,6 +142,7 @@ class MainActivity : AppCompatActivity() {
         val btnFontMinus = findViewById<Button>(R.id.btnFontMinus)
         val btnFontPlus = findViewById<Button>(R.id.btnFontPlus)
 
+        editorTabsScroll = findViewById(R.id.editorTabsScroll)
         tabContainer = findViewById(R.id.tabContainer)
         explorerContainer = findViewById(R.id.explorerContainer)
 
@@ -484,6 +486,7 @@ class MainActivity : AppCompatActivity() {
         if (!::tabContainer.isInitialized) return
         tabContainer.removeAllViews()
 
+        var activeChip: View? = null
         for (tab in sessionTabs) {
             val selected = tab.key == activeTabKey
             val label = if (tab.modified) "● ${tab.name}" else tab.name
@@ -492,42 +495,48 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setBackgroundColor(if (selected) Color.parseColor("#2C313A") else Color.parseColor("#23272E"))
-                setPadding(dp(8), 0, dp(4), 0)
+                setPadding(dp(10), 0, dp(4), 0)
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)
-                ).apply { setMargins(0, 0, dp(4), 0) }
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)
+                ).apply { setMargins(0, 0, dp(6), 0) }
+                setOnClickListener {
+                    if (tab.key != activeTabKey) {
+                        openOrSwitchTab(tab.key, tab.name, tab.file, tab.content)
+                    }
+                }
             }
 
             val title = TextView(this).apply {
                 text = label
                 textSize = 11f
-                isSingleLine = true
+                setSingleLine(true)
                 setTextColor(if (selected) Color.parseColor("#E6E6E6") else Color.parseColor("#B5B5B5"))
-                setOnClickListener {
-                    if (tab.key != activeTabKey) {
-                        openOrSwitchTab(tab.key, tab.name, tab.file, tab.content)
-                        drawerLayout.closeDrawer(GravityCompat.START)
-                    }
-                }
             }
             chip.addView(title)
 
             val close = TextView(this).apply {
                 text = "×"
                 textSize = 14f
+                gravity = Gravity.CENTER
                 setTextColor(Color.parseColor("#B5B5B5"))
-                setPadding(dp(6), 0, dp(6), 0)
+                setPadding(dp(8), 0, dp(6), 0)
                 setOnClickListener { closeTab(tab) }
             }
             chip.addView(close)
 
+            if (selected) activeChip = chip
             tabContainer.addView(chip)
+        }
+
+        activeChip?.let { target ->
+            editorTabsScroll.post {
+                editorTabsScroll.smoothScrollTo(target.left - dp(8), 0)
+            }
         }
     }
 
     private fun closeTab(tab: SessionTab) {
         if (sessionTabs.size == 1) {
-            // Última pestaña: no la elimines, solo vuelve al texto inicial limpio
             if (tab.modified) {
                 AlertDialog.Builder(this)
                     .setTitle("Cerrar pestaña")
