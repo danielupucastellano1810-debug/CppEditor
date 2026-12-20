@@ -187,6 +187,7 @@ class MainActivity : AppCompatActivity() {
                     renderSessionTabs()
                 }
             }
+            editorView.refreshCodeDecorations()
         }
 
         editorView.onRequestRenameSymbol = { oldName ->
@@ -392,6 +393,7 @@ class MainActivity : AppCompatActivity() {
         updateActiveTabName(active.name)
         setModifiedIndicator(active.modified)
         renderSessionTabs()
+        editorView.refreshCodeDecorations()
         return true
     }
 
@@ -475,6 +477,7 @@ class MainActivity : AppCompatActivity() {
         updateActiveTabName(tab.name)
         setModifiedIndicator(tab.modified)
         renderSessionTabs()
+        editorView.refreshCodeDecorations()
     }
 
     private fun renderSessionTabs() {
@@ -484,17 +487,22 @@ class MainActivity : AppCompatActivity() {
         for (tab in sessionTabs) {
             val selected = tab.key == activeTabKey
             val label = if (tab.modified) "● ${tab.name}" else tab.name
-            val btn = Button(this).apply {
+
+            val chip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(if (selected) Color.parseColor("#2C313A") else Color.parseColor("#23272E"))
+                setPadding(dp(8), 0, dp(4), 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)
+                ).apply { setMargins(0, 0, dp(4), 0) }
+            }
+
+            val title = TextView(this).apply {
                 text = label
                 textSize = 11f
-                isAllCaps = false
-                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                isSingleLine = true
                 setTextColor(if (selected) Color.parseColor("#E6E6E6") else Color.parseColor("#B5B5B5"))
-                setBackgroundColor(if (selected) Color.parseColor("#2C313A") else Color.parseColor("#23272E"))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(34)
-                ).apply { setMargins(0, 0, 0, dp(4)) }
-                setPadding(dp(10), 0, dp(10), 0)
                 setOnClickListener {
                     if (tab.key != activeTabKey) {
                         openOrSwitchTab(tab.key, tab.name, tab.file, tab.content)
@@ -502,7 +510,71 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            tabContainer.addView(btn)
+            chip.addView(title)
+
+            val close = TextView(this).apply {
+                text = "×"
+                textSize = 14f
+                setTextColor(Color.parseColor("#B5B5B5"))
+                setPadding(dp(6), 0, dp(6), 0)
+                setOnClickListener { closeTab(tab) }
+            }
+            chip.addView(close)
+
+            tabContainer.addView(chip)
+        }
+    }
+
+    private fun closeTab(tab: SessionTab) {
+        if (sessionTabs.size == 1) {
+            // Última pestaña: no la elimines, solo vuelve al texto inicial limpio
+            if (tab.modified) {
+                AlertDialog.Builder(this)
+                    .setTitle("Cerrar pestaña")
+                    .setMessage("Hay cambios sin guardar. ¿Cerrar y descartar?")
+                    .setPositiveButton("Descartar") { _, _ ->
+                        val initialText =
+                            "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code\" << std::endl;\n    return 0;\n}\n"
+                        tab.content = initialText
+                        tab.modified = false
+                        tab.file = null
+                        currentFile = null
+                        editorView.setTextSilently(initialText)
+                        editorView.resetUndoHistory()
+                        editorView.syncToNative()
+                        updateActiveTabName(tab.name)
+                        setModifiedIndicator(false)
+                        renderSessionTabs()
+                        editorView.refreshCodeDecorations()
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            }
+            return
+        }
+        val doClose = {
+            val removedIndex = sessionTabs.indexOf(tab)
+            sessionTabs.remove(tab)
+            if (tab.key == activeTabKey) {
+                val neighbor = sessionTabs.getOrNull(removedIndex)
+                    ?: sessionTabs.getOrNull(removedIndex - 1)
+                    ?: sessionTabs.firstOrNull()
+                if (neighbor != null) {
+                    openOrSwitchTab(neighbor.key, neighbor.name, neighbor.file, neighbor.content)
+                }
+            } else {
+                renderSessionTabs()
+            }
+        }
+        if (tab.modified) {
+            AlertDialog.Builder(this)
+                .setTitle("Cerrar pestaña")
+                .setMessage("¿Descartar los cambios sin guardar de '${tab.name}'?")
+                .setPositiveButton("Descartar") { _, _ -> doClose() }
+                .setNegativeButton("Cancelar", null)
+                .show()
+        } else {
+            doClose()
         }
     }
 
@@ -588,6 +660,7 @@ class MainActivity : AppCompatActivity() {
     private fun showGoToLineDialog() {
         val input = EditText(this).apply {
             hint = "Número de línea"
+            setSingleLine(true)
             inputType = InputType.TYPE_CLASS_NUMBER
         }
         AlertDialog.Builder(this)
