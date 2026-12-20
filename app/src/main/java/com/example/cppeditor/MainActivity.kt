@@ -49,7 +49,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var drawerLayout: DrawerLayout
     private lateinit var editorView: EditorView
-    private lateinit var autocomplete: EditorAutocomplete
     private lateinit var tvActiveFile: TextView
     private lateinit var ivActiveFileIcon: ImageView
     private lateinit var tvModifiedIndicator: ImageView
@@ -59,7 +58,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var consoleScroll: ScrollView
     private lateinit var tvFontSize: TextView
     private lateinit var tabContainer: LinearLayout
+    private lateinit var emptyFolderState: LinearLayout
+    private lateinit var explorerScroll: ScrollView
     private lateinit var explorerContainer: LinearLayout
+    private lateinit var tvExplorerRootTitle: TextView
+    private lateinit var btnCloseFolder: Button
+    private lateinit var btnNewFile: ImageButton
+    private lateinit var btnNewFolder: ImageButton
+    private lateinit var btnRefreshExplorer: ImageButton
     private lateinit var quickBar: RecyclerView
     private lateinit var btnCompile: ImageButton
     private lateinit var btnNewTabFile: ImageButton
@@ -67,6 +73,10 @@ class MainActivity : AppCompatActivity() {
     private val openTabs = ArrayList<OpenTab>()
     private var activeTabIndex = -1
     private var currentTreeUri: Uri? = null
+    private var currentRootDir: File? = null
+    private var activeFilePath: String? = null
+    private val expandedDirs = HashSet<String>()
+
     private var currentLine = 1
     private var currentCol = 1
     private var lastDiagnosticsErrors = 0
@@ -91,6 +101,11 @@ class MainActivity : AppCompatActivity() {
                 }
                 currentTreeUri = uri
                 saveTreeUriPref(uri)
+
+                val workspaceDir = File(filesDir, "workspace").apply { mkdirs() }
+                currentRootDir = workspaceDir
+                expandedDirs.clear()
+                expandedDirs.add(workspaceDir.absolutePath)
                 refreshExplorer()
             }
         }
@@ -101,7 +116,6 @@ class MainActivity : AppCompatActivity() {
 
         drawerLayout = findViewById(R.id.drawerLayout)
         editorView = findViewById(R.id.editorView)
-        autocomplete = EditorAutocomplete(this, editorView)
         tvActiveFile = findViewById(R.id.tvActiveFile)
         ivActiveFileIcon = findViewById(R.id.ivActiveFileIcon)
         tvModifiedIndicator = findViewById(R.id.tvModifiedIndicator)
@@ -111,7 +125,14 @@ class MainActivity : AppCompatActivity() {
         consoleScroll = findViewById(R.id.consoleScroll)
         tvFontSize = findViewById(R.id.tvFontSize)
         tabContainer = findViewById(R.id.tabContainer)
+        emptyFolderState = findViewById(R.id.emptyFolderState)
+        explorerScroll = findViewById(R.id.explorerScroll)
         explorerContainer = findViewById(R.id.explorerContainer)
+        tvExplorerRootTitle = findViewById(R.id.tvExplorerRootTitle)
+        btnCloseFolder = findViewById(R.id.btnCloseFolder)
+        btnNewFile = findViewById(R.id.btnNewFile)
+        btnNewFolder = findViewById(R.id.btnNewFolder)
+        btnRefreshExplorer = findViewById(R.id.btnRefreshExplorer)
         quickBar = findViewById(R.id.quickBar)
         btnCompile = findViewById(R.id.btnCompile)
         btnNewTabFile = findViewById(R.id.btnNewTabFile)
@@ -124,9 +145,12 @@ class MainActivity : AppCompatActivity() {
         setupBackHandler()
 
         currentTreeUri = getSavedTreeUriPref()
-        if (currentTreeUri != null) {
-            refreshExplorer()
+        val savedRoot = getSavedRootDirPref()
+        if (savedRoot != null && savedRoot.exists() && savedRoot.isDirectory) {
+            currentRootDir = savedRoot
+            expandedDirs.add(savedRoot.absolutePath)
         }
+        refreshExplorer()
 
         val initialCode = "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code\" << std::endl;\n    return 0;\n}\n"
         openVirtualTab("main.cpp", initialCode)
@@ -147,6 +171,19 @@ class MainActivity : AppCompatActivity() {
         val raw = getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
             .getString("tree_uri", null)
         return raw?.let { Uri.parse(it) }
+    }
+
+    private fun saveRootDirPref(path: String?) {
+        getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("root_dir_path", path)
+            .apply()
+    }
+
+    private fun getSavedRootDirPref(): File? {
+        val path = getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
+            .getString("root_dir_path", null)
+        return path?.let { File(it) }
     }
 
     private fun setupQuickBar() {
@@ -189,7 +226,6 @@ class MainActivity : AppCompatActivity() {
                 tab.content = editorView.text?.toString() ?: ""
                 tab.modified = true
                 tvModifiedIndicator.visibility = View.VISIBLE
-                syncNativeBuffer(tab.content)
                 refreshTabs()
             }
             runLocalDiagnostics()
@@ -204,17 +240,10 @@ class MainActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
                 if (!suppressTabSync && activeTabIndex in openTabs.indices) {
-                    val content = s?.toString().orEmpty()
                     openTabs[activeTabIndex].cursorPos = editorView.selectionStart.coerceAtLeast(0)
-                    syncNativeBuffer(content)
-                    autocomplete.scheduleUpdate()
                 }
             }
         })
-    }
-
-    private fun syncNativeBuffer(content: String) {
-        runCatching { NativeBridge.setText(content) }
     }
 
     private fun setupButtons() {
@@ -247,12 +276,31 @@ class MainActivity : AppCompatActivity() {
             openFolderLauncher.launch(currentTreeUri)
         }
 
-        findViewById<Button>(R.id.btnNewFile).setOnClickListener {
+        btnNewFile.setOnClickListener {
+            if (currentRootDir == null) {
+                Toast.makeText(this, "Abre una carpeta primero", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             showCreateFileDialog()
         }
 
-        findViewById<Button>(R.id.btnNewFolder).setOnClickListener {
+        btnNewFolder.setOnClickListener {
+            if (currentRootDir == null) {
+                Toast.makeText(this, "Abre una carpeta primero", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             showCreateFolderDialog()
+        }
+
+        btnRefreshExplorer.setOnClickListener {
+            refreshExplorer()
+        }
+
+        btnCloseFolder.setOnClickListener {
+            currentRootDir = null
+            expandedDirs.clear()
+            saveRootDirPref(null)
+            refreshExplorer()
         }
 
         findViewById<Button>(R.id.btnInstallTermux).setOnClickListener {
@@ -359,14 +407,15 @@ class MainActivity : AppCompatActivity() {
             suppressTabSync = false
         }
 
-        syncNativeBuffer(tab.content)
-        WorkspaceSymbolIndex.rebuildAsync(File(filesDir, "workspace"), tab.localFile)
-
-        tvActiveFile.text = "Workspace"
+        activeFilePath = tab.localFile?.absolutePath
+        tvActiveFile.text = tab.title
         ivActiveFileIcon.setImageResource(R.drawable.ic_cpp)
         tvModifiedIndicator.visibility = if (tab.modified) View.VISIBLE else View.INVISIBLE
 
         refreshTabs()
+        if (currentRootDir != null) {
+            refreshExplorer()
+        }
         runLocalDiagnostics()
         updateStatusBar()
     }
@@ -463,33 +512,25 @@ class MainActivity : AppCompatActivity() {
         val content = editorView.text?.toString() ?: ""
         tab.content = content
 
-        val existingFile = tab.localFile
-        if (existingFile != null) {
-            runCatching {
-                existingFile.parentFile?.mkdirs()
-                existingFile.writeText(content)
-                tab.modified = false
-                tvModifiedIndicator.visibility = View.INVISIBLE
-                refreshTabs()
-                WorkspaceSymbolIndex.rebuildAsync(File(filesDir, "workspace"), existingFile)
-                Toast.makeText(this, "Guardado: ${existingFile.name}", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(this, "Error al guardar", Toast.LENGTH_SHORT).show()
+        val target = tab.localFile ?: run {
+            val dir = (currentRootDir ?: File(filesDir, "workspace")).apply { mkdirs() }
+            File(dir, tab.title)
+        }
+
+        runCatching {
+            target.parentFile?.mkdirs()
+            target.writeText(content)
+            tab.localFile = target
+            tab.modified = false
+            activeFilePath = target.absolutePath
+            tvModifiedIndicator.visibility = View.INVISIBLE
+            refreshTabs()
+            if (currentRootDir != null) {
+                refreshExplorer()
             }
-        } else {
-            val dir = File(filesDir, "workspace").apply { mkdirs() }
-            val target = File(dir, tab.title)
-            runCatching {
-                target.writeText(content)
-                tab.localFile = target
-                tab.modified = false
-                tvModifiedIndicator.visibility = View.INVISIBLE
-                refreshTabs()
-                WorkspaceSymbolIndex.rebuildAsync(dir, target)
-                Toast.makeText(this, "Guardado en workspace/${target.name}", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(this, "Error al guardar", Toast.LENGTH_SHORT).show()
-            }
+            Toast.makeText(this, "Guardado: ${target.name}", Toast.LENGTH_SHORT).show()
+        }.onFailure {
+            Toast.makeText(this, "Error al guardar", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -506,15 +547,10 @@ class MainActivity : AppCompatActivity() {
                 val rawName = input.text?.toString()?.trim().orEmpty()
                 if (rawName.isEmpty()) return@setPositiveButton
                 val fileName = if (rawName.contains('.')) rawName else "$rawName.cpp"
-                val dir = File(filesDir, "workspace").apply { mkdirs() }
+                val dir = (currentRootDir ?: File(filesDir, "workspace")).apply { mkdirs() }
                 val file = File(dir, fileName)
                 if (!file.exists()) {
-                    val template = if (fileName.endsWith(".h") || fileName.endsWith(".hpp")) {
-                        "#pragma once\n\n"
-                    } else {
-                        "#include <iostream>\n\n"
-                    }
-                    file.writeText(template)
+                    file.writeText("#include <iostream>\n\n")
                 }
                 openLocalFileTab(file)
                 refreshExplorer()
@@ -535,7 +571,10 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Crear") { _, _ ->
                 val name = input.text?.toString()?.trim().orEmpty()
                 if (name.isEmpty()) return@setPositiveButton
-                File(filesDir, "workspace/$name").mkdirs()
+                val root = (currentRootDir ?: File(filesDir, "workspace")).apply { mkdirs() }
+                val newDir = File(root, name).apply { mkdirs() }
+                expandedDirs.add(root.absolutePath)
+                expandedDirs.add(newDir.absolutePath)
                 refreshExplorer()
             }
             .setNegativeButton("Cancelar", null)
@@ -543,36 +582,117 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshExplorer() {
+        val root = currentRootDir
         explorerContainer.removeAllViews()
+
+        if (root == null || !root.exists() || !root.isDirectory) {
+            emptyFolderState.visibility = View.VISIBLE
+            explorerScroll.visibility = View.GONE
+            tvExplorerRootTitle.text = "Sin carpeta"
+            btnNewFile.alpha = 0.45f
+            btnNewFolder.alpha = 0.45f
+            return
+        }
+
+        emptyFolderState.visibility = View.GONE
+        explorerScroll.visibility = View.VISIBLE
+        tvExplorerRootTitle.text = root.name
+        btnNewFile.alpha = 1f
+        btnNewFolder.alpha = 1f
+        saveRootDirPref(root.absolutePath)
+
+        addExplorerNode(root, depth = 0, isRoot = true)
+    }
+
+    private fun addExplorerNode(file: File, depth: Int, isRoot: Boolean) {
         val density = resources.displayMetrics.density
-        val workspaceDir = File(filesDir, "workspace")
-        val currentFile = openTabs.getOrNull(activeTabIndex)?.localFile
-        WorkspaceSymbolIndex.rebuildAsync(workspaceDir, currentFile)
-        if (!workspaceDir.exists()) return
+        val isDir = file.isDirectory
+        val isExpanded = isDir && expandedDirs.contains(file.absolutePath)
+        val isSelected = !isDir && file.absolutePath == activeFilePath
 
-        val files = workspaceDir.listFiles()
-            ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
-            ?: emptyList()
-
-        files.forEach { file ->
-            val tv = TextView(this).apply {
-                text = if (file.isDirectory) "📁 ${file.name}" else "📄 ${file.name}"
-                textSize = 12f
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-                setPadding(
-                    (8 * density).toInt(),
-                    (7 * density).toInt(),
-                    (8 * density).toInt(),
-                    (7 * density).toInt()
-                )
-                setOnClickListener {
-                    if (!file.isDirectory) {
-                        openLocalFileTab(file)
-                        drawerLayout.closeDrawer(GravityCompat.START)
-                    }
-                }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(
+                ((8 + depth * 14) * density).toInt(),
+                (7 * density).toInt(),
+                (10 * density).toInt(),
+                (7 * density).toInt()
+            )
+            if (isSelected) {
+                setBackgroundResource(R.drawable.bg_explorer_item_selected)
+            } else {
+                setBackgroundResource(0)
             }
-            explorerContainer.addView(tv)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val chevron = TextView(this).apply {
+            text = when {
+                !isDir -> ""
+                isExpanded -> "▾"
+                else -> "▸"
+            }
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
+            layoutParams = LinearLayout.LayoutParams((16 * density).toInt(), (16 * density).toInt())
+        }
+
+        val icon = ImageView(this).apply {
+            setImageResource(if (isDir) R.drawable.ic_folder_outline else R.drawable.ic_cpp)
+            layoutParams = LinearLayout.LayoutParams((17 * density).toInt(), (17 * density).toInt()).apply {
+                marginStart = (2 * density).toInt()
+            }
+        }
+
+        val label = TextView(this).apply {
+            text = if (isRoot) "${file.name.uppercase(Locale.getDefault())} [C++]" else file.name
+            textSize = if (isRoot) 12.5f else 12.5f
+            singleLine = true
+            setTypeface(typeface, if (isRoot || isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            setTextColor(
+                ContextCompat.getColor(
+                    this@MainActivity,
+                    if (isSelected || isRoot) R.color.text_primary else R.color.text_secondary
+                )
+            )
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = (8 * density).toInt()
+            }
+        }
+
+        row.addView(chevron)
+        row.addView(icon)
+        row.addView(label)
+
+        row.setOnClickListener {
+            if (isDir) {
+                if (expandedDirs.contains(file.absolutePath)) {
+                    expandedDirs.remove(file.absolutePath)
+                } else {
+                    expandedDirs.add(file.absolutePath)
+                }
+                refreshExplorer()
+            } else {
+                activeFilePath = file.absolutePath
+                openLocalFileTab(file)
+                drawerLayout.closeDrawer(GravityCompat.START)
+            }
+        }
+
+        explorerContainer.addView(row)
+
+        if (isDir && isExpanded) {
+            val children = file.listFiles()
+                ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase(Locale.getDefault()) }))
+                ?: emptyList()
+            children.forEach { child ->
+                addExplorerNode(child, depth = depth + 1, isRoot = false)
+            }
         }
     }
 
@@ -651,8 +771,9 @@ class MainActivity : AppCompatActivity() {
         saveActiveTab()
 
         val activeTab = openTabs.getOrNull(activeTabIndex)
-        val targetFile = activeTab?.localFile ?: File(filesDir, "workspace/${activeTab?.title ?: "main.cpp"}")
-        val parentPath = targetFile.parentFile?.absolutePath ?: File(filesDir, "workspace").absolutePath
+        val baseDir = currentRootDir ?: File(filesDir, "workspace")
+        val targetFile = activeTab?.localFile ?: File(baseDir, activeTab?.title ?: "main.cpp")
+        val parentPath = targetFile.parentFile?.absolutePath ?: baseDir.absolutePath
         val cmd = "cd \"$parentPath\" && g++ -std=c++17 -Wall -Wextra \"${targetFile.name}\" -o app_out && ./app_out"
 
         lastConsoleCommand = cmd
@@ -730,14 +851,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        autocomplete.dismiss()
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.hideSoftInputFromWindow(editorView.windowToken, 0)
     }
 
     override fun onDestroy() {
         isDestroyedActivity = true
-        autocomplete.cleanup()
         termuxPollRunnable?.let { mainHandler.removeCallbacks(it) }
         statusClearRunnable?.let { mainHandler.removeCallbacks(it) }
         mainHandler.removeCallbacksAndMessages(null)
