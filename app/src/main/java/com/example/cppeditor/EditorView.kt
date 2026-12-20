@@ -16,6 +16,8 @@ import android.text.Spanned
 import android.text.TextWatcher
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.LineHeightSpan
+import android.text.style.ReplacementSpan
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.ActionMode
@@ -60,6 +62,7 @@ class EditorView @JvmOverloads constructor(
     private val activeGuideColor = Color.parseColor("#555555")
     private val foldMarkerColor = Color.parseColor("#9CDCFE")
     private val bracketMatchBgColor = Color.parseColor("#3B4A5A")
+    private val foldPillBgColor = Color.parseColor("#2D333B")
 
     private val lineNumberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#858585")
@@ -75,7 +78,7 @@ class EditorView @JvmOverloads constructor(
     }
     private val foldMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = foldMarkerColor
-        textSize = spToPx(11f)
+        textSize = spToPx(13f)
         typeface = Typeface.MONOSPACE
         textAlign = Paint.Align.CENTER
     }
@@ -100,12 +103,12 @@ class EditorView @JvmOverloads constructor(
     }
 
     private val lineNumberRect = Rect()
-    private val gutterLeftMarginPx: Int get() = dpToPx(10f).toInt()
+    private val gutterLeftMarginPx: Int get() = dpToPx(6f).toInt()
     private val gutterRightGapPx: Int get() = dpToPx(10f).toInt()
     private val textAfterGutterGapPx: Int get() = dpToPx(6f).toInt()
-    private val foldMarkerSizePx: Int get() = dpToPx(18f).toInt()
+    private val foldTouchWidthPx: Int get() = dpToPx(28f).toInt()
 
-    private var lineNumberWidth: Int = dpToPx(56f).toInt()
+    private var lineNumberWidth: Int = dpToPx(64f).toInt()
     private var spaceWidth = 10f
 
     private val highlightHandler = Handler(Looper.getMainLooper())
@@ -124,14 +127,11 @@ class EditorView @JvmOverloads constructor(
 
     private val diagnosticLineColors = HashMap<Int, Int>()
 
-    // Folding: mapa línea (1-based del '{') -> offset del '}' emparejado; y set de líneas plegadas (1-based)
+    // Folding: línea (1-based del '{') -> offset del '}' emparejado
     private val foldMap = HashMap<Int, Int>()
     private val collapsedFoldStarts = HashSet<Int>()
-
-    // Líneas ocultas por folding: mapa inicioLineaOculta -> finLineaOculta (1-based, inclusivo)
     private val hiddenLineRanges = ArrayList<Pair<Int, Int>>()
 
-    // Bracket matching cerca del cursor
     private var bracketMatchOpenOffset: Int = -1
     private var bracketMatchCloseOffset: Int = -1
 
@@ -368,17 +368,16 @@ class EditorView @JvmOverloads constructor(
 
     private fun handleFoldMarkerTap(x: Float, y: Float): Boolean {
         val layout = layout ?: return false
+        if (x < 0f || x > foldTouchWidthPx.toFloat()) return false
+
         val padTop = compoundPaddingTop
         val scrollYPos = scrollY
-        val line = layout.getLineForVertical((y + scrollYPos - padTop).toInt())
+        val line = layout.getLineForVertical((y + scrollYPos - padTop).toInt().coerceAtLeast(0))
+        if (line !in 0 until layout.lineCount) return false
+
         val lineTop = (padTop + layout.getLineTop(line) - scrollYPos).toFloat()
         val lineBottom = (padTop + layout.getLineBottom(line) - scrollYPos).toFloat()
         if (y < lineTop || y > lineBottom) return false
-
-        // Zona del marcador: a la izquierda del número de línea
-        val markerLeft = dpToPx(2f)
-        val markerRight = foldMarkerSizePx.toFloat()
-        if (x < markerLeft || x > markerRight) return false
 
         val lineNumber = line + 1
         if (foldMap.containsKey(lineNumber)) {
@@ -395,39 +394,91 @@ class EditorView @JvmOverloads constructor(
             collapsedFoldStarts.add(foldStartLine)
         }
         recomputeHiddenRanges()
+        applyFoldSpans()
         invalidate()
     }
 
     private fun recomputeHiddenRanges() {
         hiddenLineRanges.clear()
         if (collapsedFoldStarts.isEmpty()) return
+        val content = text?.toString() ?: return
+        val validStarts = HashSet<Int>()
         for (startLine in collapsedFoldStarts) {
             val endOffset = foldMap[startLine] ?: continue
-            val content = text?.toString() ?: continue
             if (endOffset !in content.indices) continue
             val endLine = lineForOffset(endOffset) + 1
             if (endLine > startLine) {
+                validStarts.add(startLine)
                 hiddenLineRanges.add((startLine + 1) to endLine)
             }
+        }
+        collapsedFoldStarts.retainAll(validStarts)
+    }
+
+    private fun applyFoldSpans() {
+        val editable = text ?: return
+        val content = editable.toString()
+        val layout = layout ?: return
+
+        suppressWatcher = true
+        try {
+            val existingCollapse = editable.getSpans(0, editable.length, FoldCollapseSpan::class.java)
+            for (span in existingCollapse) editable.removeSpan(span)
+            val existingHeight = editable.getSpans(0, editable.length, FoldZeroHeightSpan::class.java)
+            for (span in existingHeight) editable.removeSpan(span)
+
+            for (startLine in collapsedFoldStarts) {
+                val endOffset = foldMap[startLine] ?: continue
+                if (endOffset !in content.indices) continue
+                val startLineIdx = (startLine - 1).coerceIn(0, layout.lineCount - 1)
+                val endLineIdx = lineForOffset(endOffset).coerceIn(startLineIdx, layout.lineCount - 1)
+                if (endLineIdx <= startLineIdx) continue
+
+                val lineStartText = content.substring(
+                    layout.getLineStart(startLineIdx),
+                    layout.getLineEnd(startLineIdx)
+                )
+                val braceRel = lineStartText.indexOf('{')
+                val collapseStart = if (braceRel >= 0) {
+                    (layout.getLineStart(startLineIdx) + braceRel + 1).coerceAtMost(endOffset)
+                } else {
+                    layout.getLineEnd(startLineIdx).coerceAtMost(endOffset)
+                }
+                val collapseEnd = (endOffset + 1).coerceAtMost(editable.length)
+                if (collapseStart < collapseEnd) {
+                    editable.setSpan(
+                        FoldCollapseSpan(foldPillBgColor, foldMarkerColor),
+                        collapseStart,
+                        collapseEnd,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                if (startLineIdx + 1 <= endLineIdx) {
+                    val hiddenStart = layout.getLineStart(startLineIdx + 1)
+                    val hiddenEnd = layout.getLineEnd(endLineIdx)
+                    if (hiddenStart < hiddenEnd) {
+                        editable.setSpan(
+                            FoldZeroHeightSpan(),
+                            hiddenStart,
+                            hiddenEnd,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                    }
+                }
+            }
+        } finally {
+            suppressWatcher = false
         }
     }
 
     private fun lineForOffset(offset: Int): Int {
         val content = text ?: return 0
-        val len = content.length
-        val safe = offset.coerceIn(0, len)
+        val safe = offset.coerceIn(0, content.length)
         var line = 0
         for (i in 0 until safe) {
             if (content[i] == '\n') line++
         }
         return line
-    }
-
-    private fun isLineHidden(lineNumber: Int): Boolean {
-        for (range in hiddenLineRanges) {
-            if (lineNumber in range.first..range.second) return true
-        }
-        return false
     }
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
@@ -932,7 +983,7 @@ class EditorView @JvmOverloads constructor(
         decorationRunnable?.let { decorationHandler.removeCallbacks(it) }
         val runnable = Runnable { applyCodeDecorations() }
         decorationRunnable = runnable
-        decorationHandler.postDelayed(runnable, 80L)
+        decorationHandler.postDelayed(runnable, 60L)
     }
 
     private fun applyCodeDecorations() {
@@ -941,22 +992,17 @@ class EditorView @JvmOverloads constructor(
         val snapshot = editable.toString()
         val generation = ++decorationGeneration
 
-        // 1) Recalcular foldMap (bloques { ... } equilibrados)
         computeFoldMap(snapshot)
 
-        // 2) Bracket matching cerca del cursor
         val cursor = selectionStart.coerceIn(0, snapshot.length)
         val (open, close) = findBracketPairNear(snapshot, cursor)
         bracketMatchOpenOffset = open
         bracketMatchCloseOffset = close
 
-        // 3) Recomputar ocultamiento por folding (si algún bloque plegado ya no existe, se ignora)
         recomputeHiddenRanges()
-
-        // 4) Aplicar BackgroundColorSpan temporal en el par
         applyBracketMatchSpans(editable, open, close, generation)
+        applyFoldSpans()
 
-        // 5) Ajustar gutter y repintar
         postWhileActive {
             if (generation != decorationGeneration || isDisposed) return@postWhileActive
             invalidate()
@@ -1027,7 +1073,7 @@ class EditorView @JvmOverloads constructor(
     private fun findBracketPairNear(content: String, cursor: Int): Pair<Int, Int> {
         val n = content.length
         if (n == 0) return -1 to -1
-        val candidates = intArrayOf(cursor - 1, cursor)
+        val candidates = intArrayOf(cursor, cursor - 1)
         for (idx in candidates) {
             if (idx < 0 || idx >= n) continue
             val c = content[idx]
@@ -1059,12 +1105,21 @@ class EditorView @JvmOverloads constructor(
         val n = content.length
         while (i in 0 until n) {
             val ch = content[i]
-            if (ch == openChar) depth++
-            else if (ch == closeChar) {
-                depth--
-                if (depth == 0) return i
+            if (forward) {
+                if (ch == openChar) depth++
+                else if (ch == closeChar) {
+                    depth--
+                    if (depth == 0) return i
+                }
+                i++
+            } else {
+                if (ch == closeChar) depth++
+                else if (ch == openChar) {
+                    depth--
+                    if (depth == 0) return i
+                }
+                i--
             }
-            i += if (forward) 1 else -1
         }
         return -1
     }
@@ -1298,13 +1353,63 @@ class EditorView @JvmOverloads constructor(
 
     private class CppColorSpan(color: Int) : ForegroundColorSpan(color)
     private class BracketMatchSpan(color: Int) : BackgroundColorSpan(color)
+    private class FoldZeroHeightSpan : LineHeightSpan {
+        override fun chooseHeight(
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            spanstartv: Int,
+            v: Int,
+            fm: android.graphics.Paint.FontMetricsInt
+        ) {
+            fm.ascent = 0
+            fm.descent = 0
+            fm.top = 0
+            fm.bottom = 0
+            fm.leading = 0
+        }
+    }
+
+    private class FoldCollapseSpan(
+        private val bgColor: Int,
+        private val textColor: Int
+    ) : ReplacementSpan() {
+        private val label = " ... } "
+        override fun getSize(
+            paint: Paint,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            fm: Paint.FontMetricsInt?
+        ): Int = paint.measureText(label).toInt()
+
+        override fun draw(
+            canvas: Canvas,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            x: Float,
+            top: Int,
+            y: Int,
+            bottom: Int,
+            paint: Paint
+        ) {
+            val width = paint.measureText(label)
+            val prevColor = paint.color
+            paint.color = bgColor
+            canvas.drawRoundRect(x, top.toFloat() + 2f, x + width, bottom.toFloat() - 2f, 6f, 6f, paint)
+            paint.color = textColor
+            canvas.drawText(label, x, y.toFloat(), paint)
+            paint.color = prevColor
+        }
+    }
 
     private fun updateMetrics() {
         val textSizePx = paint.textSize
         if (textSizePx > 0f) {
             lineNumberPaint.textSize = textSizePx * 0.85f
             activeLineNumberPaint.textSize = textSizePx * 0.85f
-            foldMarkerPaint.textSize = textSizePx * 0.8f
+            foldMarkerPaint.textSize = textSizePx * 0.9f
         }
         spaceWidth = paint.measureText(" ").let { if (it > 0f) it else textSizePx * 0.6f }
     }
@@ -1314,7 +1419,7 @@ class EditorView @JvmOverloads constructor(
         val digits = lines.toString().length
         val sample = "9".repeat(digits)
         lineNumberPaint.getTextBounds(sample, 0, sample.length, lineNumberRect)
-        val newWidth = foldMarkerSizePx + gutterLeftMarginPx + lineNumberRect.width() + gutterRightGapPx
+        val newWidth = foldTouchWidthPx + gutterLeftMarginPx + lineNumberRect.width() + gutterRightGapPx
         val desiredLeftPadding = newWidth + textAfterGutterGapPx
         if (newWidth != lineNumberWidth || paddingLeft != desiredLeftPadding) {
             lineNumberWidth = newWidth
@@ -1436,7 +1541,7 @@ class EditorView @JvmOverloads constructor(
         super.onDraw(canvas)
 
         val gutterRight = lineNumberWidth.toFloat()
-        val markerLeft = foldMarkerSizePx.toFloat()
+        val markerCenterX = foldTouchWidthPx * 0.5f
         val numberRight = gutterRight - gutterRightGapPx
         canvas.save()
         canvas.clipRect(0f, 0f, gutterRight, height.toFloat())
@@ -1462,8 +1567,7 @@ class EditorView @JvmOverloads constructor(
             if (foldMap.containsKey(lineNumber)) {
                 val collapsed = collapsedFoldStarts.contains(lineNumber)
                 val marker = if (collapsed) "▸" else "▾"
-                val markerBaseline = baseline - dpToPx(1f)
-                canvas.drawText(marker, markerLeft, markerBaseline, foldMarkerPaint)
+                canvas.drawText(marker, markerCenterX, baseline, foldMarkerPaint)
             }
         }
         canvas.restore()
