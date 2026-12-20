@@ -36,7 +36,7 @@ class EditorView @JvmOverloads constructor(
     private var suppressWatcher = false
     private var lastKnownTextLength = 0
     private var lastInsertedChar: Char? = null
-    private var currentTextSizeSp = 14f
+    private var currentTextSizeSp = 12.5f
     private var isTyping = false
     private var editorInitialized = false
     @Volatile private var isDisposed = false
@@ -54,24 +54,24 @@ class EditorView @JvmOverloads constructor(
         postWhileActive = { delay, action -> postWhileActive(delay, action) }
     )
 
-    private val editorBgColor = Color.parseColor("#16191F")
-    private val activeLineColor = Color.parseColor("#1F242E")
+    private val editorBgColor = Color.parseColor("#090D14")
+    private val activeLineColor = Color.parseColor("#121C2E")
     private val activeLineAccentColor = Color.parseColor("#4FB3C8")
-    private val gutterBgColor = Color.parseColor("#121316")
-    private val gutterBorderColor = Color.parseColor("#232832")
-    private val guideColor = Color.parseColor("#232832")
-    private val activeGuideColor = Color.parseColor("#4B5565")
-    private val foldMarkerColor = Color.parseColor("#8B95A5")
+    private val gutterBgColor = Color.parseColor("#0B111C")
+    private val gutterBorderColor = Color.parseColor("#1B283E")
+    private val guideColor = Color.parseColor("#1B283E")
+    private val activeGuideColor = Color.parseColor("#3B5980")
+    private val foldMarkerColor = Color.parseColor("#9FB0C9")
 
     private val lineNumberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#737B8A")
-        textSize = spToPx(12f)
+        color = Color.parseColor("#687A96")
+        textSize = spToPx(11f)
         typeface = Typeface.MONOSPACE
         textAlign = Paint.Align.RIGHT
     }
     private val activeLineNumberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E6E8EC")
-        textSize = spToPx(12f)
+        color = Color.parseColor("#E6ECF5")
+        textSize = spToPx(11f)
         typeface = Typeface.MONOSPACE
         textAlign = Paint.Align.RIGHT
     }
@@ -123,9 +123,9 @@ class EditorView @JvmOverloads constructor(
 
     init {
         setBackgroundColor(editorBgColor)
-        setTextColor(Color.parseColor("#D4D8DF"))
-        setHintTextColor(Color.parseColor("#666D7A"))
-        highlightColor = Color.parseColor("#264F78")
+        setTextColor(Color.parseColor("#D8E1EE"))
+        setHintTextColor(Color.parseColor("#687A96"))
+        highlightColor = Color.parseColor("#1D3F6E")
         typeface = Typeface.MONOSPACE
         setTextSize(TypedValue.COMPLEX_UNIT_SP, currentTextSizeSp)
         isVerticalScrollBarEnabled = true
@@ -749,9 +749,9 @@ class EditorView @JvmOverloads constructor(
     private fun updateMetrics() {
         val px = paint.textSize
         if (px > 0f) {
-            lineNumberPaint.textSize = px * 0.85f
-            activeLineNumberPaint.textSize = px * 0.85f
-            foldMarkerPaint.textSize = px * 0.9f
+            lineNumberPaint.textSize = px * 0.88f
+            activeLineNumberPaint.textSize = px * 0.88f
+            foldMarkerPaint.textSize = px * 1.05f
         }
         spaceWidth = paint.measureText(" ").let { if (it > 0f) it else px * 0.6f }
     }
