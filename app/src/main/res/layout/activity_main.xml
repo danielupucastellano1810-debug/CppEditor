@@ -55,8 +55,8 @@
                     android:singleLine="true"
                     android:ellipsize="end"
                     android:text="Workspace"
-                    android:textColor="#D4DAE4"
-                    android:textSize="14sp" />
+                    android:textColor="@color/text_primary"
+                    android:textSize="13.5sp" />
 
                 <ImageView
                     android:id="@+id/tvModifiedIndicator"
@@ -93,7 +93,7 @@
                 android:focusable="false"
                 android:text="Save"
                 android:textColor="#C4CCD8"
-                android:textSize="12sp" />
+                android:textSize="11.5sp" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnCompile"
@@ -111,7 +111,7 @@
                 android:text="Compile"
                 android:textColor="#FFFFFF"
                 android:textStyle="bold"
-                android:textSize="12sp" />
+                android:textSize="11.5sp" />
 
             <ImageButton
                 android:id="@+id/btnRightDrawer"
@@ -127,7 +127,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#232832" />
+            android:background="#1B283E" />
 
         <HorizontalScrollView
             android:id="@+id/editorTabsScroll"
@@ -151,14 +151,14 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#262C37" />
+            android:background="#1B283E" />
 
         <com.example.cppeditor.EditorView
             android:id="@+id/editorView"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:background="#16191F"
+            android:background="#090D14"
             android:gravity="top|start"
             android:inputType="textMultiLine|textNoSuggestions"
             android:scrollbars="vertical|horizontal"
@@ -167,7 +167,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#232832" />
+            android:background="#1B283E" />
 
         <TextView
             android:id="@+id/tvStatusBar"
@@ -178,22 +178,22 @@
             android:paddingEnd="10dp"
             android:singleLine="true"
             android:ellipsize="end"
-            android:background="#121316"
+            android:background="#0B111C"
             android:fontFamily="monospace"
             android:text="Line 1, Col 1 • UTF-8 • C++ • 0 errors, 0 warnings"
-            android:textColor="#9AA3B2"
-            android:textSize="11sp" />
+            android:textColor="#9FB0C9"
+            android:textSize="10.5sp" />
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#232832" />
+            android:background="#1B283E" />
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/quickBar"
             android:layout_width="match_parent"
             android:layout_height="46dp"
-            android:background="#121316"
+            android:background="#0B111C"
             android:paddingStart="6dp"
             android:paddingEnd="6dp"
             android:paddingTop="4dp"
@@ -481,7 +481,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
                 android:layout_marginEnd="10dp"
-                android:text="14sp"
+                android:text="12.5sp"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
 
