@@ -1,168 +1,139 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.drawerlayout.widget.DrawerLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/drawerLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark">
+    android:background="@color/bg_primary">
 
+    <!-- Contenido principal -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:background="@color/bg_dark">
+        android:background="@color/bg_primary">
 
-        <!-- AppBar superior -->
+        <!-- Barra superior -->
         <LinearLayout
-            android:id="@+id/topBar"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
+            android:layout_height="48dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:background="@color/bg_dark"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp">
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:background="@color/bg_surface">
 
             <ImageButton
                 android:id="@+id/btnLeftDrawer"
-                android:layout_width="34dp"
-                android:layout_height="match_parent"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@drawable/ic_menu"
+                android:src="@drawable/ic_folder_outline"
                 android:scaleType="centerInside"
-                android:contentDescription="Menú"
-                android:focusable="false" />
+                android:contentDescription="Explorador" />
 
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_weight="1"
+            <ImageView
+                android:id="@+id/ivActiveFileIcon"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
                 android:layout_marginStart="4dp"
+                android:src="@drawable/ic_cpp"
+                android:contentDescription="@null" />
+
+            <TextView
+                android:id="@+id/tvActiveFile"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:singleLine="true"
+                android:text="Workspace"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:id="@+id/tvModifiedIndicator"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
                 android:layout_marginEnd="6dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical">
-
-                <ImageView
-                    android:id="@+id/ivActiveFileIcon"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:src="@drawable/ic_cpp"
-                    android:contentDescription="@null" />
-
-                <TextView
-                    android:id="@+id/tvActiveFile"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:singleLine="true"
-                    android:ellipsize="end"
-                    android:text="Workspace"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13.5sp" />
-
-                <ImageView
-                    android:id="@+id/tvModifiedIndicator"
-                    android:layout_width="8dp"
-                    android:layout_height="8dp"
-                    android:layout_marginStart="6dp"
-                    android:src="@drawable/ic_dot"
-                    android:visibility="invisible"
-                    android:contentDescription="@null" />
-            </LinearLayout>
+                android:src="@drawable/ic_cpp"
+                android:visibility="invisible"
+                android:contentDescription="Sin guardar" />
 
             <ImageButton
                 android:id="@+id/btnSearchTop"
-                android:layout_width="34dp"
-                android:layout_height="32dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/bg_btn_icon"
-                android:src="@drawable/ic_search"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_retry"
                 android:scaleType="centerInside"
-                android:contentDescription="Buscar"
-                android:focusable="false" />
+                android:contentDescription="Buscar" />
 
-            <androidx.appcompat.widget.AppCompatButton
+            <ImageButton
+                android:id="@+id/btnNewTabFile"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_new_file"
+                android:scaleType="centerInside"
+                android:contentDescription="Nuevo archivo" />
+
+            <Button
                 android:id="@+id/btnSave"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="34dp"
                 android:minWidth="0dp"
                 android:paddingStart="10dp"
-                android:paddingEnd="11dp"
-                android:background="@drawable/bg_btn_save"
-                android:drawableStart="@drawable/ic_save"
-                android:drawablePadding="5dp"
+                android:paddingEnd="10dp"
+                android:text="Guardar"
                 android:textAllCaps="false"
-                android:focusable="false"
-                android:text="Save"
-                android:textColor="#C4CCD8"
-                android:textSize="11.5sp" />
+                android:textColor="@color/text_primary"
+                android:textSize="11.5sp"
+                android:background="@drawable/bg_tab_inactive" />
 
-            <!-- Botón Compilar: solo triángulo play -->
             <ImageButton
                 android:id="@+id/btnCompile"
-                android:layout_width="42dp"
-                android:layout_height="32dp"
-                android:layout_marginStart="6dp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="4dp"
                 android:background="@drawable/bg_btn_compile"
-                android:src="@drawable/ic_compile"
+                android:src="@drawable/ic_cpp"
                 android:scaleType="centerInside"
-                android:contentDescription="Compilar"
-                android:focusable="false" />
+                android:contentDescription="Compilar" />
 
-            <!-- Icono de terminal sin fondo -->
             <ImageButton
                 android:id="@+id/btnRightDrawer"
-                android:layout_width="36dp"
-                android:layout_height="match_parent"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:layout_marginStart="2dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@drawable/ic_terminal"
+                android:src="@drawable/ic_retry"
                 android:scaleType="centerInside"
-                android:contentDescription="Terminal"
-                android:focusable="false" />
+                android:contentDescription="Consola" />
         </LinearLayout>
+
+        <!-- Pestañas abiertas -->
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:background="@color/bg_primary"
+            android:overScrollMode="never"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp">
+
+            <LinearLayout
+                android:id="@+id/tabContainer"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:background="@color/border_subtle" />
-
-        <!-- Zona de pestañas conectada con el editor (sin línea divisoria inferior) -->
-        <HorizontalScrollView
-            android:id="@+id/editorTabsScroll"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:background="@color/bg_dark"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:paddingTop="6dp"
-            android:scrollbars="none"
-            android:overScrollMode="never">
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="match_parent"
-                android:orientation="horizontal"
-                android:gravity="bottom">
-
-                <LinearLayout
-                    android:id="@+id/tabContainer"
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:orientation="horizontal"
-                    android:gravity="bottom" />
-
-                <ImageButton
-                    android:id="@+id/btnNewTabFile"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:layout_marginStart="6dp"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:src="@drawable/ic_add_file"
-                    android:scaleType="centerInside"
-                    android:contentDescription="Nuevo archivo"
-                    android:focusable="false" />
-            </LinearLayout>
-        </HorizontalScrollView>
 
         <!-- Editor -->
         <com.example.cppeditor.EditorView
@@ -170,53 +141,75 @@
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:background="@color/bg_editor"
+            android:background="@color/bg_primary"
             android:gravity="top|start"
             android:inputType="textMultiLine|textNoSuggestions"
-            android:scrollbars="vertical|horizontal"
-            android:fontFamily="monospace" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="@color/border_subtle" />
-
-        <!-- Barra de estado -->
-        <TextView
-            android:id="@+id/tvStatusBar"
-            android:layout_width="match_parent"
-            android:layout_height="24dp"
-            android:gravity="center_vertical"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:singleLine="true"
-            android:ellipsize="end"
-            android:background="@color/bg_dark"
-            android:fontFamily="monospace"
-            android:text="Line 1, Col 1 • UTF-8 • C++ • 0 errors, 0 warnings"
-            android:textColor="@color/text_secondary"
-            android:textSize="10.5sp" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="@color/border_subtle" />
+            android:padding="12dp"
+            android:scrollbars="vertical"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp" />
 
         <!-- Barra rápida -->
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/quickBar"
             android:layout_width="match_parent"
-            android:layout_height="46dp"
-            android:background="@color/bg_dark"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp"
-            android:focusable="false"
-            android:focusableInTouchMode="false" />
+            android:layout_height="40dp"
+            android:background="@color/bg_surface"
+            android:overScrollMode="never" />
+
+        <!-- Barra de estado -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="28dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="10dp"
+            android:paddingEnd="8dp"
+            android:background="@color/bg_primary">
+
+            <TextView
+                android:id="@+id/tvStatusBar"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:singleLine="true"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnFontMinus"
+                android:layout_width="28dp"
+                android:layout_height="24dp"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="-"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:background="@drawable/bg_tab_inactive" />
+
+            <TextView
+                android:id="@+id/tvFontSize"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_marginEnd="6dp"
+                android:textColor="@color/text_muted"
+                android:textSize="10.5sp" />
+
+            <Button
+                android:id="@+id/btnFontPlus"
+                android:layout_width="28dp"
+                android:layout_height="24dp"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="+"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:background="@drawable/bg_tab_inactive" />
+        </LinearLayout>
     </LinearLayout>
 
-    <!-- Drawer izquierdo: Explorador -->
+    <!-- Drawer izquierdo: Explorador de archivos estilo referencia -->
     <LinearLayout
         android:id="@+id/leftDrawer"
         android:layout_width="320dp"
@@ -224,89 +217,172 @@
         android:layout_gravity="start"
         android:orientation="vertical"
         android:background="@color/bg_surface"
-        android:padding="10dp"
         android:clickable="true"
         android:focusable="true">
 
-        <TextView
+        <!-- Cabecera EXPLORADOR DE ARCHIVOS -->
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:text="EXPLORADOR DE ARCHIVOS"
-            android:textColor="@color/text_muted"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:layout_height="46dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="14dp"
+            android:paddingEnd="6dp">
 
-        <Button
-            android:id="@+id/btnOpen"
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:src="@drawable/ic_folder_outline"
+                android:contentDescription="@null" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:fontFamily="monospace"
+                android:singleLine="true"
+                android:text="EXPLORADOR DE ARCHIVOS"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/btnNewFile"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_new_file"
+                android:scaleType="centerInside"
+                android:contentDescription="Nuevo archivo" />
+
+            <ImageButton
+                android:id="@+id/btnNewFolder"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_new_folder"
+                android:scaleType="centerInside"
+                android:contentDescription="Nueva carpeta" />
+
+            <ImageButton
+                android:id="@+id/btnRefreshExplorer"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_retry"
+                android:scaleType="centerInside"
+                android:contentDescription="Actualizar" />
+        </LinearLayout>
+
+        <View
             android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:layout_marginTop="6dp"
-            android:text="Abrir carpeta"
-            android:textSize="12sp"
-            android:textColor="@color/text_primary"
-            android:background="@drawable/bg_button" />
+            android:layout_height="1dp"
+            android:background="@color/border_subtle" />
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="Archivos: .cpp .cc .cxx .h .hpp .c .txt CMakeLists.txt"
-            android:textColor="@color/text_muted"
-            android:textSize="10sp" />
-
-        <ScrollView
+        <!-- Estado 1: Sin carpeta abierta -->
+        <LinearLayout
+            android:id="@+id/emptyFolderState"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:layout_marginTop="6dp">
+            android:orientation="vertical"
+            android:gravity="center"
+            android:padding="24dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="60dp"
+                android:layout_height="60dp"
+                android:src="@drawable/ic_folder_empty"
+                android:contentDescription="@null" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:gravity="center"
+                android:text="No hay carpeta abierta"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center"
+                android:text="Abre una carpeta para explorar y editar archivos de tu proyecto."
+                android:textColor="@color/text_muted"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnOpen"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginTop="16dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:background="@drawable/bg_btn_compile"
+                android:text="Abrir carpeta"
+                android:textAllCaps="false"
+                android:textColor="@color/bg_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Estado 2: Carpeta abierta -->
+        <ScrollView
+            android:id="@+id/explorerScroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:overScrollMode="never">
 
             <LinearLayout
                 android:id="@+id/explorerContainer"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical" />
+                android:orientation="vertical"
+                android:paddingTop="6dp"
+                android:paddingBottom="12dp" />
         </ScrollView>
 
-        <LinearLayout
-            android:id="@+id/explorerBottomBar"
+        <!-- Pie inferior del drawer -->
+        <View
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:orientation="horizontal">
+            android:layout_height="1dp"
+            android:background="@color/border_subtle" />
 
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/btnNewFile"
-                android:layout_width="0dp"
-                android:layout_height="36dp"
-                android:layout_weight="1"
-                android:layout_marginEnd="4dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
-                android:background="@drawable/bg_chip"
-                android:textAllCaps="false"
-                android:singleLine="true"
-                android:text="Archivo"
-                android:textColor="@color/text_primary"
-                android:textSize="11sp" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp">
 
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/btnNewFolder"
+            <TextView
+                android:id="@+id/tvExplorerRootTitle"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:layout_marginStart="4dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
-                android:background="@drawable/bg_chip"
-                android:textAllCaps="false"
                 android:singleLine="true"
-                android:text="Carpeta"
-                android:textColor="@color/text_primary"
+                android:text="Sin carpeta"
+                android:textColor="@color/text_muted"
+                android:textSize="11.5sp" />
+
+            <Button
+                android:id="@+id/btnCloseFolder"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:minWidth="0dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:background="@drawable/bg_tab_inactive"
+                android:text="Cerrar"
+                android:textAllCaps="false"
+                android:textColor="@color/text_secondary"
                 android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
@@ -324,195 +400,82 @@
         android:focusable="true">
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:text="CONSOLA / TERMUX"
-            android:textColor="@color/text_muted"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <TextView
             android:id="@+id/tvTermuxStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp"
-            android:text="Comprobando Termux..." />
-
-        <Button
-            android:id="@+id/btnInstallTermux"
-            android:layout_width="match_parent"
-            android:layout_height="36dp"
-            android:layout_marginTop="6dp"
-            android:text="Instalar Termux"
-            android:textSize="11sp"
+            android:text="Termux no instalado"
             android:textColor="@color/text_primary"
-            android:background="@drawable/bg_button" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="10dp"
-            android:background="@color/border_subtle" />
-
-        <LinearLayout
-            android:id="@+id/consolePanel"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:layout_marginTop="8dp"
-            android:orientation="vertical">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="36dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:background="@color/bg_surface_alt"
-                android:paddingStart="8dp"
-                android:paddingEnd="4dp">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:fontFamily="monospace"
-                    android:text="SALIDA"
-                    android:textColor="@color/text_muted"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
-
-                <androidx.appcompat.widget.AppCompatButton
-                    android:id="@+id/btnClearConsole"
-                    android:layout_width="wrap_content"
-                    android:layout_height="28dp"
-                    android:layout_marginStart="6dp"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
-                    android:background="@drawable/bg_chip"
-                    android:textAllCaps="false"
-                    android:singleLine="true"
-                    android:includeFontPadding="false"
-                    android:gravity="center"
-                    android:focusable="false"
-                    android:text="Limpiar"
-                    android:textColor="@color/text_primary"
-                    android:textSize="10sp" />
-
-                <androidx.appcompat.widget.AppCompatButton
-                    android:id="@+id/btnCopyConsole"
-                    android:layout_width="wrap_content"
-                    android:layout_height="28dp"
-                    android:layout_marginStart="6dp"
-                    android:minWidth="0dp"
-                    android:minHeight="0dp"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
-                    android:background="@drawable/bg_chip"
-                    android:textAllCaps="false"
-                    android:singleLine="true"
-                    android:includeFontPadding="false"
-                    android:gravity="center"
-                    android:focusable="false"
-                    android:text="Copiar"
-                    android:textColor="@color/text_primary"
-                    android:textSize="10sp" />
-
-                <ImageButton
-                    android:id="@+id/btnRetryLast"
-                    android:layout_width="34dp"
-                    android:layout_height="28dp"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_chip"
-                    android:src="@drawable/ic_retry"
-                    android:scaleType="centerInside"
-                    android:padding="5dp"
-                    android:contentDescription="Reintentar"
-                    android:focusable="false" />
-            </LinearLayout>
-
-            <ScrollView
-                android:id="@+id/consoleScroll"
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_weight="1"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_console"
-                android:padding="8dp"
-                android:scrollbars="vertical">
-
-                <TextView
-                    android:id="@+id/tvConsoleOutput"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:textColor="@color/text_primary"
-                    android:textIsSelectable="true"
-                    android:textSize="11sp" />
-            </ScrollView>
-        </LinearLayout>
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="10dp"
-            android:background="@color/border_subtle" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:fontFamily="monospace"
-            android:text="AJUSTES DEL EDITOR"
-            android:textColor="@color/text_muted"
-            android:textSize="11sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
 
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/btnFontMinus"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:minWidth="0dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:background="@drawable/bg_chip"
-                android:text="A-"
-                android:textSize="12sp"
-                android:textColor="@color/text_primary" />
+            <Button
+                android:id="@+id/btnInstallTermux"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:text="Termux"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="11.5sp"
+                android:background="@drawable/bg_tab_inactive" />
+
+            <Button
+                android:id="@+id/btnClearConsole"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:text="Limpiar"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="11.5sp"
+                android:background="@drawable/bg_tab_inactive" />
+
+            <Button
+                android:id="@+id/btnCopyConsole"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:text="Copiar"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="11.5sp"
+                android:background="@drawable/bg_tab_inactive" />
+
+            <ImageButton
+                android:id="@+id/btnRetryLast"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_tab_inactive"
+                android:src="@drawable/ic_retry"
+                android:scaleType="centerInside"
+                android:contentDescription="Reintentar" />
+        </LinearLayout>
+
+        <ScrollView
+            android:id="@+id/consoleScroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:layout_marginTop="10dp"
+            android:background="@color/bg_primary"
+            android:padding="8dp">
 
             <TextView
-                android:id="@+id/tvFontSize"
-                android:layout_width="wrap_content"
+                android:id="@+id/tvConsoleOutput"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_marginEnd="10dp"
-                android:text="11.0sp"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-
-            <androidx.appcompat.widget.AppCompatButton
-                android:id="@+id/btnFontPlus"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:minWidth="0dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:background="@drawable/bg_chip"
-                android:text="A+"
-                android:textSize="12sp"
-                android:textColor="@color/text_primary" />
-        </LinearLayout>
+                android:fontFamily="monospace"
+                android:textColor="@color/text_primary"
+                android:textSize="11.5sp" />
+        </ScrollView>
     </LinearLayout>
-
 </androidx.drawerlayout.widget.DrawerLayout>
