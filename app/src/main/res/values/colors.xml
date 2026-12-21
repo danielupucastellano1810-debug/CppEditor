@@ -13,4 +13,6 @@
     <color name="accent_blue_light">#60A5FA</color>
     <color name="accent_cyan">#2F9BA8</color>
     <color name="bg_primary">#111419</color>
+    <color name="tree_guide">#2C333F</color>
+
 </resources>
