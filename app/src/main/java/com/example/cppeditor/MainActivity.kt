@@ -460,7 +460,7 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(
                     (12 * density).toInt(),
-                    (8 * density).toInt(),
+                    if (isActive) (10 * density).toInt() else (8 * density).toInt(),
                     (10 * density).toInt(),
                     (7 * density).toInt()
                 )
