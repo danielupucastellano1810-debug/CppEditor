@@ -67,7 +67,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnCloseFolder: Button
     private lateinit var btnNewFile: ImageButton
     private lateinit var btnNewFolder: ImageButton
-    private lateinit var btnRefreshExplorer: ImageButton
     private lateinit var quickBar: RecyclerView
     private lateinit var btnCompile: ImageButton
     private lateinit var btnNewTabFile: ImageButton
@@ -134,7 +133,6 @@ class MainActivity : AppCompatActivity() {
         btnCloseFolder = findViewById(R.id.btnCloseFolder)
         btnNewFile = findViewById(R.id.btnNewFile)
         btnNewFolder = findViewById(R.id.btnNewFolder)
-        btnRefreshExplorer = findViewById(R.id.btnRefreshExplorer)
         quickBar = findViewById(R.id.quickBar)
         btnCompile = findViewById(R.id.btnCompile)
         btnNewTabFile = findViewById(R.id.btnNewTabFile)
@@ -292,10 +290,6 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             showCreateFolderDialog()
-        }
-
-        btnRefreshExplorer.setOnClickListener {
-            refreshExplorer()
         }
 
         btnCloseFolder.setOnClickListener {
@@ -617,7 +611,6 @@ class MainActivity : AppCompatActivity() {
         val chevronSizeDp = 16
         val rowHeightPx = (34 * density).toInt()
 
-        // Contenedor de la fila con guías verticales por nivel (depth)
         val rowFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -630,7 +623,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Líneas guía verticales alineadas al centro del chevron de cada nivel padre
         val guideColor = ContextCompat.getColor(this, R.color.tree_guide)
         val guideWidthPx = (1 * density).toInt().coerceAtLeast(1)
         for (i in 0 until depth) {
@@ -647,7 +639,6 @@ class MainActivity : AppCompatActivity() {
             rowFrame.addView(guideLine)
         }
 
-        // Contenido horizontal de la fila (chevron + icono + nombre)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -680,7 +671,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         val icon = ImageView(this).apply {
-            setImageResource(if (isDir) R.drawable.ic_folder else R.drawable.ic_cpp)
+            setImageResource(
+                when {
+                    !isDir -> R.drawable.ic_cpp
+                    isExpanded -> R.drawable.ic_folder_open
+                    else -> R.drawable.ic_folder
+                }
+            )
             val sizeDp = if (isDir) 21 else 17
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = LinearLayout.LayoutParams(
