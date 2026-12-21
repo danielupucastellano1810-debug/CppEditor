@@ -20,7 +20,7 @@
             android:orientation="horizontal"
             android:gravity="center_vertical"
             android:paddingStart="6dp"
-            android:paddingEnd="6dp"
+            android:paddingEnd="8dp"
             android:background="@color/bg_surface">
 
             <ImageButton
@@ -28,15 +28,15 @@
                 android:layout_width="40dp"
                 android:layout_height="40dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@drawable/ic_folder_outline"
+                android:src="@drawable/ic_menu"
                 android:scaleType="centerInside"
                 android:contentDescription="Explorador" />
 
             <ImageView
                 android:id="@+id/ivActiveFileIcon"
-                android:layout_width="18dp"
-                android:layout_height="18dp"
-                android:layout_marginStart="4dp"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:layout_marginStart="6dp"
                 android:src="@drawable/ic_cpp"
                 android:contentDescription="@null" />
 
@@ -45,69 +45,63 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:layout_marginStart="6dp"
-                android:singleLine="true"
+                android:layout_marginStart="8dp"
+                android:maxLines="1"
+                android:ellipsize="end"
                 android:text="Workspace"
                 android:textColor="@color/text_primary"
-                android:textSize="13sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
             <ImageView
                 android:id="@+id/tvModifiedIndicator"
                 android:layout_width="8dp"
                 android:layout_height="8dp"
-                android:layout_marginEnd="6dp"
+                android:layout_marginEnd="8dp"
                 android:src="@drawable/ic_cpp"
                 android:visibility="invisible"
                 android:contentDescription="Sin guardar" />
 
             <ImageButton
                 android:id="@+id/btnSearchTop"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@drawable/ic_retry"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="@drawable/bg_tab_inactive"
+                android:src="@android:drawable/ic_menu_search"
                 android:scaleType="centerInside"
                 android:contentDescription="Buscar" />
-
-            <ImageButton
-                android:id="@+id/btnNewTabFile"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@drawable/ic_new_file"
-                android:scaleType="centerInside"
-                android:contentDescription="Nuevo archivo" />
 
             <Button
                 android:id="@+id/btnSave"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="6dp"
                 android:minWidth="0dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
-                android:text="Guardar"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="Save"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
-                android:textSize="11.5sp"
+                android:textSize="12sp"
                 android:background="@drawable/bg_tab_inactive" />
 
             <ImageButton
                 android:id="@+id/btnCompile"
-                android:layout_width="38dp"
+                android:layout_width="46dp"
                 android:layout_height="38dp"
-                android:layout_marginStart="4dp"
+                android:layout_marginStart="6dp"
                 android:background="@drawable/bg_btn_compile"
-                android:src="@drawable/ic_cpp"
+                android:src="@android:drawable/ic_media_play"
+                android:tint="@color/bg_primary"
                 android:scaleType="centerInside"
                 android:contentDescription="Compilar" />
 
             <ImageButton
                 android:id="@+id/btnRightDrawer"
-                android:layout_width="38dp"
+                android:layout_width="40dp"
                 android:layout_height="38dp"
-                android:layout_marginStart="2dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_tab_inactive"
                 android:src="@drawable/ic_retry"
                 android:scaleType="centerInside"
                 android:contentDescription="Consola" />
@@ -116,18 +110,36 @@
         <!-- Pestañas abiertas -->
         <HorizontalScrollView
             android:layout_width="match_parent"
-            android:layout_height="36dp"
+            android:layout_height="40dp"
             android:background="@color/bg_primary"
             android:overScrollMode="never"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp">
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingTop="4dp">
 
             <LinearLayout
-                android:id="@+id/tabContainer"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
                 android:gravity="center_vertical"
-                android:orientation="horizontal" />
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/tabContainer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
+
+                <ImageButton
+                    android:id="@+id/btnNewTabFile"
+                    android:layout_width="36dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginStart="6dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:src="@android:drawable/ic_input_add"
+                    android:scaleType="centerInside"
+                    android:contentDescription="Nuevo archivo" />
+            </LinearLayout>
         </HorizontalScrollView>
 
         <View
@@ -149,14 +161,6 @@
             android:textColor="@color/text_primary"
             android:textSize="14sp" />
 
-        <!-- Barra rápida -->
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/quickBar"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:background="@color/bg_surface"
-            android:overScrollMode="never" />
-
         <!-- Barra de estado -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -164,7 +168,7 @@
             android:orientation="horizontal"
             android:gravity="center_vertical"
             android:paddingStart="10dp"
-            android:paddingEnd="8dp"
+            android:paddingEnd="10dp"
             android:background="@color/bg_primary">
 
             <TextView
@@ -172,41 +176,42 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:singleLine="true"
+                android:maxLines="1"
+                android:ellipsize="end"
                 android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
+                android:textSize="11.5sp" />
 
             <Button
                 android:id="@+id/btnFontMinus"
-                android:layout_width="28dp"
-                android:layout_height="24dp"
-                android:minWidth="0dp"
-                android:padding="0dp"
-                android:text="-"
-                android:textColor="@color/text_primary"
-                android:textSize="12sp"
-                android:background="@drawable/bg_tab_inactive" />
+                android:visibility="gone"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:text="-" />
 
             <TextView
                 android:id="@+id/tvFontSize"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_marginEnd="6dp"
-                android:textColor="@color/text_muted"
-                android:textSize="10.5sp" />
+                android:visibility="gone"
+                android:layout_width="0dp"
+                android:layout_height="0dp" />
 
             <Button
                 android:id="@+id/btnFontPlus"
-                android:layout_width="28dp"
-                android:layout_height="24dp"
-                android:minWidth="0dp"
-                android:padding="0dp"
-                android:text="+"
-                android:textColor="@color/text_primary"
-                android:textSize="12sp"
-                android:background="@drawable/bg_tab_inactive" />
+                android:visibility="gone"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:text="+" />
         </LinearLayout>
+
+        <!-- Barra rápida -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/quickBar"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="4dp"
+            android:background="@color/bg_primary"
+            android:overScrollMode="never" />
     </LinearLayout>
 
     <!-- Drawer izquierdo: Explorador de archivos estilo referencia -->
@@ -241,7 +246,8 @@
                 android:layout_weight="1"
                 android:layout_marginStart="8dp"
                 android:fontFamily="monospace"
-                android:singleLine="true"
+                android:maxLines="1"
+                android:ellipsize="end"
                 android:text="EXPLORADOR DE ARCHIVOS"
                 android:textColor="@color/text_secondary"
                 android:textSize="11.5sp"
@@ -367,7 +373,8 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:singleLine="true"
+                android:maxLines="1"
+                android:ellipsize="end"
                 android:text="Sin carpeta"
                 android:textColor="@color/text_muted"
                 android:textSize="11.5sp" />
