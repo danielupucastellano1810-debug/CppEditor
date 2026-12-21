@@ -419,56 +419,83 @@
         android:clickable="true"
         android:focusable="true">
 
-        <TextView
+        <!-- Cabecera con icono de terminal a la derecha -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="monospace"
+                android:text="CONSOLA / TERMUX"
+                android:textColor="@color/text_muted"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:src="@drawable/ic_terminal"
+                android:contentDescription="Terminal" />
+        </LinearLayout>
+
+        <!-- Estado de Termux + punto verde/rojo -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:text="CONSOLA / TERMUX"
-            android:textColor="@color/text_muted"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
 
-        <TextView
-            android:id="@+id/tvTermuxStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp"
-            android:text="Comprobando Termux..." />
+            <TextView
+                android:id="@+id/tvTermuxStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp"
+                android:text="Comprobando Termux..." />
 
-        <Button
+            <View
+                android:id="@+id/viewTermuxDot"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:layout_marginStart="7dp"
+                android:background="@drawable/bg_status_dot" />
+        </LinearLayout>
+
+        <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/btnInstallTermux"
             android:layout_width="match_parent"
-            android:layout_height="36dp"
-            android:layout_marginTop="6dp"
-            android:text="Instalar Termux"
-            android:textSize="11sp"
-            android:textColor="@color/text_primary"
-            android:background="@drawable/bg_button" />
-
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
+            android:layout_height="40dp"
             android:layout_marginTop="10dp"
-            android:background="@color/border_subtle" />
+            android:text="Instalar Termux"
+            android:textAllCaps="false"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:textColor="@color/bg_dark"
+            android:background="@drawable/bg_btn_compile" />
 
         <LinearLayout
             android:id="@+id/consolePanel"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="12dp"
             android:orientation="vertical">
 
+            <!-- Barra SALIDA redondeada (sin botón circular de reintentar) -->
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="36dp"
+                android:layout_height="40dp"
                 android:orientation="horizontal"
                 android:gravity="center_vertical"
-                android:background="@color/bg_surface_alt"
-                android:paddingStart="8dp"
-                android:paddingEnd="4dp">
+                android:background="@drawable/bg_console_header"
+                android:paddingStart="10dp"
+                android:paddingEnd="8dp">
 
                 <TextView
                     android:layout_width="0dp"
@@ -477,7 +504,7 @@
                     android:fontFamily="monospace"
                     android:text="SALIDA"
                     android:textColor="@color/text_muted"
-                    android:textSize="10sp"
+                    android:textSize="10.5sp"
                     android:textStyle="bold" />
 
                 <androidx.appcompat.widget.AppCompatButton
@@ -489,7 +516,7 @@
                     android:minHeight="0dp"
                     android:paddingStart="10dp"
                     android:paddingEnd="10dp"
-                    android:background="@drawable/bg_chip"
+                    android:background="@drawable/bg_btn_settings"
                     android:textAllCaps="false"
                     android:singleLine="true"
                     android:includeFontPadding="false"
@@ -497,7 +524,7 @@
                     android:focusable="false"
                     android:text="Limpiar"
                     android:textColor="@color/text_primary"
-                    android:textSize="10sp" />
+                    android:textSize="10.5sp" />
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnCopyConsole"
@@ -508,7 +535,7 @@
                     android:minHeight="0dp"
                     android:paddingStart="10dp"
                     android:paddingEnd="10dp"
-                    android:background="@drawable/bg_chip"
+                    android:background="@drawable/bg_btn_settings"
                     android:textAllCaps="false"
                     android:singleLine="true"
                     android:includeFontPadding="false"
@@ -516,19 +543,56 @@
                     android:focusable="false"
                     android:text="Copiar"
                     android:textColor="@color/text_primary"
-                    android:textSize="10sp" />
+                    android:textSize="10.5sp" />
+            </LinearLayout>
 
-                <ImageButton
-                    android:id="@+id/btnRetryLast"
-                    android:layout_width="34dp"
-                    android:layout_height="28dp"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_chip"
-                    android:src="@drawable/ic_retry"
-                    android:scaleType="centerInside"
-                    android:padding="5dp"
-                    android:contentDescription="Reintentar"
-                    android:focusable="false" />
+            <!-- Pestañas de la terminal -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="34dp"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal"
+                android:gravity="bottom">
+
+                <TextView
+                    android:id="@+id/tvConsoleTabTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="12dp"
+                    android:background="@drawable/bg_console_tab_active"
+                    android:fontFamily="monospace"
+                    android:text="termux: ~ $"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:gravity="center_vertical"
+                    android:paddingStart="10dp"
+                    android:fontFamily="monospace"
+                    android:text="[bash]"
+                    android:textColor="@color/text_muted"
+                    android:textSize="11sp" />
+
+                <View
+                    android:layout_width="8dp"
+                    android:layout_height="8dp"
+                    android:layout_gravity="center_vertical"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_status_dot"
+                    android:alpha="0.55" />
+
+                <View
+                    android:layout_width="8dp"
+                    android:layout_height="8dp"
+                    android:layout_gravity="center_vertical"
+                    android:layout_marginEnd="4dp"
+                    android:background="@drawable/bg_status_dot"
+                    android:alpha="0.35" />
             </LinearLayout>
 
             <ScrollView
@@ -536,9 +600,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_console"
-                android:padding="8dp"
+                android:background="@drawable/bg_console_box"
+                android:padding="10dp"
                 android:scrollbars="vertical">
 
                 <TextView
@@ -548,7 +611,7 @@
                     android:fontFamily="monospace"
                     android:textColor="@color/text_primary"
                     android:textIsSelectable="true"
-                    android:textSize="11sp" />
+                    android:textSize="11.5sp" />
             </ScrollView>
         </LinearLayout>
 
