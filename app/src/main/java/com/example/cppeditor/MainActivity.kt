@@ -467,7 +467,7 @@ class MainActivity : AppCompatActivity() {
                 setBackgroundResource(if (isActive) R.drawable.bg_tab_active_top else R.drawable.bg_tab_inactive)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    if (isActive) (37 * density).toInt() else (33 * density).toInt()
+                    if (isActive) (37 * density).toInt() else (34 * density).toInt()
                 ).apply {
                     rightMargin = (4 * density).toInt()
                     if (!isActive) {
