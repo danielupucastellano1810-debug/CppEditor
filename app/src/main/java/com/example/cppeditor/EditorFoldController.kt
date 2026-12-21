@@ -3,7 +3,8 @@ package com.example.cppeditor
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.text.Editable
 import android.text.Layout
 import android.text.Spanned
@@ -11,6 +12,7 @@ import android.text.style.LineHeightSpan
 import android.text.style.ReplacementSpan
 import android.widget.EditText
 import android.widget.TextView.BufferType
+import androidx.core.content.ContextCompat
 
 class EditorFoldController(
     private val editText: EditText,
@@ -23,6 +25,14 @@ class EditorFoldController(
     private val foldPillBgColor = Color.parseColor("#162338")
     private val foldPillTextColor = Color.parseColor("#7CC6FE")
     private val foldPillBorderColor = Color.parseColor("#2B466E")
+
+    private val chevronDownDrawable by lazy {
+        ContextCompat.getDrawable(editText.context, R.drawable.ic_chevron_down)?.mutate()
+    }
+    private val chevronRightDrawable by lazy {
+        ContextCompat.getDrawable(editText.context, R.drawable.ic_chevron_right)?.mutate()
+    }
+    private var cachedTintColor: Int? = null
 
     fun clear() {
         foldMap.clear()
@@ -226,8 +236,16 @@ class EditorFoldController(
         activePaint: Paint,
         markerPaint: Paint
     ) {
-        val prevStyle = markerPaint.style
-        markerPaint.style = Paint.Style.FILL
+        val tintColor = markerPaint.color
+        if (cachedTintColor != tintColor) {
+            val filter = PorterDuffColorFilter(tintColor, PorterDuff.Mode.SRC_IN)
+            chevronDownDrawable?.colorFilter = filter
+            chevronRightDrawable?.colorFilter = filter
+            cachedTintColor = tintColor
+        }
+
+        val halfSize = (markerPaint.textSize * 0.62f).coerceAtLeast(7f).toInt()
+        val centerX = markerCenterX.toInt()
 
         for (line in firstVisible..lastVisible) {
             val lineNumber = line + 1
@@ -238,24 +256,21 @@ class EditorFoldController(
             canvas.drawText(lineNumber.toString(), numberRight, baseline, paint)
 
             if (hasFoldAtLine(lineNumber)) {
-                val centerY = baseline - (markerPaint.textSize * 0.34f)
-                val half = (markerPaint.textSize * 0.48f).coerceAtLeast(6.5f)
-                val path = Path()
-                if (isCollapsed(lineNumber)) {
-                    path.moveTo(markerCenterX - half * 0.55f, centerY - half)
-                    path.lineTo(markerCenterX + half * 0.75f, centerY)
-                    path.lineTo(markerCenterX - half * 0.55f, centerY + half)
-                } else {
-                    path.moveTo(markerCenterX - half, centerY - half * 0.55f)
-                    path.lineTo(markerCenterX + half, centerY - half * 0.55f)
-                    path.lineTo(markerCenterX, centerY + half * 0.75f)
+                val centerY = (
+                    (padTop + layout.getLineTop(line) + padTop + layout.getLineBottom(line)) * 0.5f - scrollYPos
+                ).toInt()
+                val icon = if (isCollapsed(lineNumber)) chevronRightDrawable else chevronDownDrawable
+                icon?.apply {
+                    setBounds(
+                        centerX - halfSize,
+                        centerY - halfSize,
+                        centerX + halfSize,
+                        centerY + halfSize
+                    )
+                    draw(canvas)
                 }
-                path.close()
-                canvas.drawPath(path, markerPaint)
             }
         }
-
-        markerPaint.style = prevStyle
     }
 
     private fun lineForOffset(content: String, offset: Int): Int {
