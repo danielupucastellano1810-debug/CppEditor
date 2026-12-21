@@ -611,6 +611,7 @@ class MainActivity : AppCompatActivity() {
         val chevronSizeDp = 16
         val rowHeightPx = (34 * density).toInt()
 
+        // Contenedor de la fila con guías verticales por nivel (depth)
         val rowFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -623,6 +624,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // Líneas guía verticales alineadas al centro del chevron de cada nivel padre
         val guideColor = ContextCompat.getColor(this, R.color.tree_guide)
         val guideWidthPx = (1 * density).toInt().coerceAtLeast(1)
         for (i in 0 until depth) {
@@ -639,6 +641,7 @@ class MainActivity : AppCompatActivity() {
             rowFrame.addView(guideLine)
         }
 
+        // Contenido horizontal de la fila (chevron + icono + nombre)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
