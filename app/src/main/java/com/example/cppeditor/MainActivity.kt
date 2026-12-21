@@ -4,13 +4,17 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -56,6 +60,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvModifiedIndicator: ImageView
     private lateinit var tvStatusBar: TextView
     private lateinit var tvTermuxStatus: TextView
+    private lateinit var viewTermuxDot: View
+    private lateinit var tvConsoleTabTitle: TextView
     private lateinit var tvConsoleOutput: TextView
     private lateinit var consoleScroll: ScrollView
     private lateinit var tvFontSize: TextView
@@ -122,6 +128,8 @@ class MainActivity : AppCompatActivity() {
         tvModifiedIndicator = findViewById(R.id.tvModifiedIndicator)
         tvStatusBar = findViewById(R.id.tvStatusBar)
         tvTermuxStatus = findViewById(R.id.tvTermuxStatus)
+        viewTermuxDot = findViewById(R.id.viewTermuxDot)
+        tvConsoleTabTitle = findViewById(R.id.tvConsoleTabTitle)
         tvConsoleOutput = findViewById(R.id.tvConsoleOutput)
         consoleScroll = findViewById(R.id.consoleScroll)
         tvFontSize = findViewById(R.id.tvFontSize)
@@ -317,16 +325,6 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Salida copiada", Toast.LENGTH_SHORT).show()
         }
 
-        findViewById<ImageButton>(R.id.btnRetryLast).setOnClickListener {
-            val cmd = lastConsoleCommand
-            if (cmd.isNullOrBlank()) {
-                compileActiveProject()
-            } else {
-                appendConsole("$ $cmd\n")
-                runTermuxCommand(cmd)
-            }
-        }
-
         findViewById<Button>(R.id.btnFontMinus).setOnClickListener {
             editorView.adjustFontSize(-1f)
             tvFontSize.text = String.format(Locale.US, "%.1fsp", editorView.getFontSizeSp())
@@ -455,16 +453,7 @@ class MainActivity : AppCompatActivity() {
         openTabs.forEachIndexed { index, tab ->
             val isActive = index == activeTabIndex
 
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(
-                    (12 * density).toInt(),
-                    if (isActive) (10 * density).toInt() else (8 * density).toInt(),
-                    (10 * density).toInt(),
-                    (7 * density).toInt()
-                )
-                setBackgroundResource(if (isActive) R.drawable.bg_tab_active_top else R.drawable.bg_tab_inactive)
+            val wrapper = FrameLayout(this).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     if (isActive) (37 * density).toInt() else (34 * density).toInt()
@@ -474,6 +463,22 @@ class MainActivity : AppCompatActivity() {
                         bottomMargin = (1 * density).toInt()
                     }
                 }
+            }
+
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(
+                    (12 * density).toInt(),
+                    if (isActive) (9 * density).toInt() else (8 * density).toInt(),
+                    (10 * density).toInt(),
+                    (7 * density).toInt()
+                )
+                setBackgroundResource(if (isActive) R.drawable.bg_tab_active_top else R.drawable.bg_tab_inactive)
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
                 setOnClickListener { switchToTab(index) }
             }
 
@@ -505,7 +510,29 @@ class MainActivity : AppCompatActivity() {
             item.addView(icon)
             item.addView(title)
             item.addView(closeBtn)
-            tabContainer.addView(item)
+            wrapper.addView(item)
+
+            if (isActive) {
+                val indicator = View(this).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        setColor(0xFF2E9BFF.toInt())
+                        cornerRadius = 2 * density
+                    }
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        (2 * density).toInt().coerceAtLeast(2)
+                    ).apply {
+                        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                        topMargin = (1 * density).toInt()
+                        leftMargin = (6 * density).toInt()
+                        rightMargin = (6 * density).toInt()
+                    }
+                }
+                wrapper.addView(indicator)
+            }
+
+            tabContainer.addView(wrapper)
         }
     }
 
@@ -823,9 +850,12 @@ class MainActivity : AppCompatActivity() {
         val activeTab = openTabs.getOrNull(activeTabIndex)
         val baseDir = currentRootDir ?: File(filesDir, "workspace")
         val targetFile = activeTab?.localFile ?: File(baseDir, activeTab?.title ?: "main.cpp")
-        val parentPath = targetFile.parentFile?.absolutePath ?: baseDir.absolutePath
+        val parentDir = targetFile.parentFile
+        val parentPath = parentDir?.absolutePath ?: baseDir.absolutePath
+        val folderName = parentDir?.name ?: "workspace"
         val cmd = "cd \"$parentPath\" && g++ -std=c++17 -Wall -Wextra \"${targetFile.name}\" -o app_out && ./app_out"
 
+        tvConsoleTabTitle.text = "termux: ~/$folderName $"
         lastConsoleCommand = cmd
         isCompiling = true
         appendConsole("$ $cmd\n")
@@ -848,9 +878,9 @@ class MainActivity : AppCompatActivity() {
         }
         runCatching {
             startService(intent)
-            appendConsole("Enviado a Termux...\n")
+            appendConsole("[INFO] Enviado a Termux...\n")
         }.onFailure {
-            appendConsole("No se pudo iniciar RunCommandService: ${it.message}\n")
+            appendConsole("error: No se pudo iniciar RunCommandService: ${it.message}\n")
         }
         mainHandler.postDelayed({ isCompiling = false }, 1200L)
     }
@@ -865,11 +895,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshTermuxStatus() {
-        tvTermuxStatus.text = if (isTermuxInstalled()) {
+        val installed = isTermuxInstalled()
+        tvTermuxStatus.text = if (installed) {
             "Termux detectado y listo"
         } else {
             "Termux no instalado"
         }
+        val dotColor = if (installed) 0xFF22C55E.toInt() else 0xFFEF4444.toInt()
+        (viewTermuxDot.background?.mutate() as? GradientDrawable)?.setColor(dotColor)
     }
 
     private fun startTermuxPolling() {
@@ -891,7 +924,38 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun appendConsole(text: String) {
-        tvConsoleOutput.append(text)
+        val current = tvConsoleOutput.text?.toString().orEmpty()
+        val combined = current + text
+        val spannable = SpannableString(combined)
+
+        var lineStart = 0
+        while (lineStart <= combined.length) {
+            val nextBreak = combined.indexOf('\n', lineStart)
+            val lineEnd = if (nextBreak == -1) combined.length else nextBreak
+            val line = combined.substring(lineStart, lineEnd)
+
+            val color = when {
+                line.startsWith("$ ") -> 0xFF60A5FA.toInt()
+                line.startsWith("[INFO]") -> 0xFF93C5FD.toInt()
+                line.startsWith("[SUCCESS]") -> 0xFF22C55E.toInt()
+                line.startsWith("[TERMUX]") -> 0xFFF59E0B.toInt()
+                line.contains("error:", ignoreCase = true) -> 0xFFEF4444.toInt()
+                else -> null
+            }
+            if (color != null && lineEnd > lineStart) {
+                spannable.setSpan(
+                    ForegroundColorSpan(color),
+                    lineStart,
+                    lineEnd,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+
+            if (nextBreak == -1) break
+            lineStart = nextBreak + 1
+        }
+
+        tvConsoleOutput.text = spannable
         consoleScroll.post { consoleScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
