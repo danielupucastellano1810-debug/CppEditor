@@ -64,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var explorerScroll: ScrollView
     private lateinit var explorerContainer: LinearLayout
     private lateinit var tvExplorerRootTitle: TextView
+    private lateinit var btnExplorerSettings: ImageButton
     private lateinit var btnCloseFolder: Button
     private lateinit var btnNewFile: ImageButton
     private lateinit var btnNewFolder: ImageButton
@@ -130,6 +131,7 @@ class MainActivity : AppCompatActivity() {
         explorerScroll = findViewById(R.id.explorerScroll)
         explorerContainer = findViewById(R.id.explorerContainer)
         tvExplorerRootTitle = findViewById(R.id.tvExplorerRootTitle)
+        btnExplorerSettings = findViewById(R.id.btnExplorerSettings)
         btnCloseFolder = findViewById(R.id.btnCloseFolder)
         btnNewFile = findViewById(R.id.btnNewFile)
         btnNewFolder = findViewById(R.id.btnNewFolder)
@@ -290,6 +292,10 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             showCreateFolderDialog()
+        }
+
+        btnExplorerSettings.setOnClickListener {
+            // Sin acción por ahora
         }
 
         btnCloseFolder.setOnClickListener {
@@ -608,10 +614,9 @@ class MainActivity : AppCompatActivity() {
 
         val baseStartDp = 8
         val stepDp = 14
-        val chevronSizeDp = 16
+        val chevronSizeDp = 14
         val rowHeightPx = (34 * density).toInt()
 
-        // Contenedor de la fila con guías verticales por nivel (depth)
         val rowFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -624,7 +629,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Líneas guía verticales alineadas al centro del chevron de cada nivel padre
         val guideColor = ContextCompat.getColor(this, R.color.tree_guide)
         val guideWidthPx = (1 * density).toInt().coerceAtLeast(1)
         for (i in 0 until depth) {
@@ -641,7 +645,6 @@ class MainActivity : AppCompatActivity() {
             rowFrame.addView(guideLine)
         }
 
-        // Contenido horizontal de la fila (chevron + icono + nombre)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -681,13 +684,13 @@ class MainActivity : AppCompatActivity() {
                     else -> R.drawable.ic_folder
                 }
             )
-            val sizeDp = if (isDir) 21 else 17
+            val sizeDp = if (isDir) 17 else 15
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = LinearLayout.LayoutParams(
                 (sizeDp * density).toInt(),
                 (sizeDp * density).toInt()
             ).apply {
-                marginStart = (4 * density).toInt()
+                marginStart = (3 * density).toInt()
             }
         }
 
