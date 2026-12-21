@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -611,42 +612,82 @@ class MainActivity : AppCompatActivity() {
         val isExpanded = isDir && expandedDirs.contains(file.absolutePath)
         val isSelected = !isDir && file.absolutePath == activeFilePath
 
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(
-                ((8 + depth * 14) * density).toInt(),
-                (7 * density).toInt(),
-                (10 * density).toInt(),
-                (7 * density).toInt()
+        val baseStartDp = 8
+        val stepDp = 14
+        val chevronSizeDp = 16
+        val rowHeightPx = (34 * density).toInt()
+
+        // Contenedor de la fila con guías verticales por nivel (depth)
+        val rowFrame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                rowHeightPx
             )
             if (isSelected) {
                 setBackgroundResource(R.drawable.bg_explorer_item_selected)
             } else {
                 setBackgroundResource(0)
             }
-            layoutParams = LinearLayout.LayoutParams(
+        }
+
+        // Líneas guía verticales alineadas al centro del chevron de cada nivel padre
+        val guideColor = ContextCompat.getColor(this, R.color.tree_guide)
+        val guideWidthPx = (1 * density).toInt().coerceAtLeast(1)
+        for (i in 0 until depth) {
+            val guideX = ((baseStartDp + i * stepDp + chevronSizeDp / 2) * density).toInt()
+            val guideLine = View(this).apply {
+                setBackgroundColor(guideColor)
+                layoutParams = FrameLayout.LayoutParams(
+                    guideWidthPx,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ).apply {
+                    marginStart = guideX
+                }
+            }
+            rowFrame.addView(guideLine)
+        }
+
+        // Contenido horizontal de la fila (chevron + icono + nombre)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(
+                ((baseStartDp + depth * stepDp) * density).toInt(),
+                0,
+                (10 * density).toInt(),
+                0
+            )
+            layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
 
-        val chevron = TextView(this).apply {
-            text = when {
-                !isDir -> ""
-                isExpanded -> "▾"
-                else -> "▸"
+        val chevron = ImageView(this).apply {
+            if (isDir) {
+                setImageResource(
+                    if (isExpanded) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right
+                )
+                visibility = View.VISIBLE
+            } else {
+                visibility = View.INVISIBLE
             }
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
-            layoutParams = LinearLayout.LayoutParams((16 * density).toInt(), (16 * density).toInt())
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            layoutParams = LinearLayout.LayoutParams(
+                (chevronSizeDp * density).toInt(),
+                (chevronSizeDp * density).toInt()
+            )
         }
 
         val icon = ImageView(this).apply {
-            setImageResource(if (isDir) R.drawable.ic_folder_outline else R.drawable.ic_cpp)
-            layoutParams = LinearLayout.LayoutParams((17 * density).toInt(), (17 * density).toInt()).apply {
-                marginStart = (2 * density).toInt()
+            setImageResource(if (isDir) R.drawable.ic_folder else R.drawable.ic_cpp)
+            val sizeDp = if (isDir) 21 else 17
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                (sizeDp * density).toInt(),
+                (sizeDp * density).toInt()
+            ).apply {
+                marginStart = (4 * density).toInt()
             }
         }
 
@@ -674,8 +715,9 @@ class MainActivity : AppCompatActivity() {
         row.addView(chevron)
         row.addView(icon)
         row.addView(label)
+        rowFrame.addView(row)
 
-        row.setOnClickListener {
+        rowFrame.setOnClickListener {
             if (isDir) {
                 if (expandedDirs.contains(file.absolutePath)) {
                     expandedDirs.remove(file.absolutePath)
@@ -690,7 +732,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        explorerContainer.addView(row)
+        explorerContainer.addView(rowFrame)
 
         if (isDir && isExpanded) {
             val children = file.listFiles()
