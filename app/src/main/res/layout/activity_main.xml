@@ -126,42 +126,55 @@
             android:layout_height="1dp"
             android:background="@color/border_subtle" />
 
-        <!-- Zona de pestañas conectada con el editor (sin línea divisoria inferior) -->
+        <!-- Zona de pestañas con divisoria integrada bajo inactivas y botón '+' enmarcado -->
         <HorizontalScrollView
             android:id="@+id/editorTabsScroll"
             android:layout_width="match_parent"
-            android:layout_height="40dp"
+            android:layout_height="42dp"
             android:background="@color/bg_dark"
             android:paddingStart="8dp"
             android:paddingEnd="8dp"
-            android:paddingTop="6dp"
+            android:paddingTop="5dp"
             android:scrollbars="none"
             android:overScrollMode="never">
 
-            <LinearLayout
+            <FrameLayout
                 android:layout_width="wrap_content"
-                android:layout_height="match_parent"
-                android:orientation="horizontal"
-                android:gravity="bottom">
+                android:layout_height="match_parent">
+
+                <!-- Línea divisoria continua de 1dp detrás de las pestañas -->
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_gravity="bottom"
+                    android:background="@color/border_subtle" />
 
                 <LinearLayout
-                    android:id="@+id/tabContainer"
                     android:layout_width="wrap_content"
                     android:layout_height="match_parent"
                     android:orientation="horizontal"
-                    android:gravity="bottom" />
+                    android:gravity="bottom">
 
-                <ImageButton
-                    android:id="@+id/btnNewTabFile"
-                    android:layout_width="34dp"
-                    android:layout_height="34dp"
-                    android:layout_marginStart="6dp"
-                    android:background="?android:attr/selectableItemBackgroundBorderless"
-                    android:src="@drawable/ic_add_file"
-                    android:scaleType="centerInside"
-                    android:contentDescription="Nuevo archivo"
-                    android:focusable="false" />
-            </LinearLayout>
+                    <LinearLayout
+                        android:id="@+id/tabContainer"
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:orientation="horizontal"
+                        android:gravity="bottom" />
+
+                    <ImageButton
+                        android:id="@+id/btnNewTabFile"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginBottom="4dp"
+                        android:background="@drawable/bg_tab_new_file"
+                        android:src="@drawable/ic_add_file"
+                        android:scaleType="centerInside"
+                        android:contentDescription="Nuevo archivo"
+                        android:focusable="false" />
+                </LinearLayout>
+            </FrameLayout>
         </HorizontalScrollView>
 
         <!-- Editor -->
@@ -353,11 +366,12 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
+            android:alpha="0.65"
             android:background="@color/border_subtle" />
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="44dp"
             android:orientation="horizontal"
             android:gravity="center_vertical"
             android:paddingStart="12dp"
@@ -365,39 +379,31 @@
 
             <ImageButton
                 android:id="@+id/btnExplorerSettings"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:padding="8dp"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:padding="7dp"
                 android:background="@drawable/bg_btn_settings"
                 android:src="@drawable/ic_settings"
                 android:scaleType="fitCenter"
                 android:contentDescription="Ajustes" />
 
-            <TextView
-                android:id="@+id/tvExplorerRootTitle"
+            <View
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginStart="10dp"
-                android:layout_marginEnd="10dp"
-                android:maxLines="1"
-                android:ellipsize="end"
-                android:text="Sin carpeta"
-                android:textColor="@color/text_muted"
-                android:textSize="11.5sp" />
+                android:layout_height="1dp"
+                android:layout_weight="1" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/btnCloseFolder"
                 android:layout_width="wrap_content"
-                android:layout_height="36dp"
+                android:layout_height="32dp"
                 android:minWidth="0dp"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
                 android:background="@drawable/bg_btn_settings"
                 android:text="Cerrar"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 
