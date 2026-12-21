@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
@@ -651,9 +652,14 @@ class MainActivity : AppCompatActivity() {
 
         val label = TextView(this).apply {
             text = if (isRoot) "${file.name.uppercase(Locale.getDefault())} [C++]" else file.name
-            textSize = if (isRoot) 12.5f else 12.5f
-            singleLine = true
-            setTypeface(typeface, if (isRoot || isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            textSize = 12.5f
+            maxLines = 1
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+            setTypeface(
+                typeface,
+                if (isRoot || isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+            )
             setTextColor(
                 ContextCompat.getColor(
                     this@MainActivity,
