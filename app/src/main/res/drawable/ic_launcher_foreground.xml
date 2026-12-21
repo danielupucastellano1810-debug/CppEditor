@@ -1,81 +1,90 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Superior-izquierda (cortado en 29.5,48.0 y 59.5,31.5) -->
-    <path
-        android:strokeColor="#1E90FF"
-        android:strokeWidth="3.2"
-        android:strokeLineCap="butt"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000"
-        android:pathData="M 59.5,31.5 L 40.5,31.5 A 11,11 0 0 0 29.5,42.5 L 29.5,48.0" />
+    <!-- Escalado al 74% y centrado igual que el SVG -->
+    <group
+        android:translateX="14.04"
+        android:translateY="12.93"
+        android:scaleX="0.74"
+        android:scaleY="0.74">
 
-    <!-- Contorno inferior -->
-    <path
-        android:strokeColor="#1E90FF"
-        android:strokeWidth="3.2"
-        android:strokeLineCap="butt"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000"
-        android:pathData="M 29.5,58.0 L 29.5,68.5 A 11,11 0 0 0 40.5,79.5 L 67.5,79.5 A 11,11 0 0 0 78.5,68.5 L 78.5,58.0" />
+        <!-- Contorno continuo en los lados, con cortes recto y diagonal arriba derecha -->
+        <path
+            android:strokeWidth="3.2"
+            android:strokeLineCap="butt"
+            android:strokeLineJoin="round"
+            android:fillColor="#00000000"
+            android:pathData="M 58.5,31.5 L 40.5,31.5 A 11,11 0 0 0 29.5,42.5 L 29.5,48.5 L 24.5,55 L 29.5,61.5 L 29.5,68.5 A 11,11 0 0 0 40.5,79.5 L 67.5,79.5 A 11,11 0 0 0 78.5,68.5 L 78.5,61.5 L 83.5,55 L 78.5,48.5 L 78.5,42.5 A 11,11 0 0 0 75.28,34.72">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="0"
+                    android:startY="28"
+                    android:endX="0"
+                    android:endY="82">
+                    <item android:color="#7CF0FF" android:offset="0"/>
+                    <item android:color="#35B8FF" android:offset="0.45"/>
+                    <item android:color="#1677E8" android:offset="1"/>
+                </gradient>
+            </aapt:attr>
+        </path>
 
-    <!-- Superior-derecha -->
-    <path
-        android:strokeColor="#1E90FF"
-        android:strokeWidth="3.2"
-        android:strokeLineCap="butt"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000"
-        android:pathData="M 78.5,47.5 L 78.5,42.5 A 11,11 0 0 0 75.95,35.46" />
+        <!-- Signos ++ más grandes en el hueco superior derecho -->
+        <path
+            android:strokeWidth="2.5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:fillColor="#00000000"
+            android:pathData="M 61.8,29.5 H 66.4 M 64.1,27.2 V 31.8 M 68.8,29.5 H 73.4 M 71.1,27.2 V 31.8">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="61"
+                    android:startY="27"
+                    android:endX="74"
+                    android:endY="32">
+                    <item android:color="#D6FBFF" android:offset="0"/>
+                    <item android:color="#35B8FF" android:offset="1"/>
+                </gradient>
+            </aapt:attr>
+        </path>
 
-    <!-- Signos + -->
-    <path
-        android:strokeColor="#38A3FF"
-        android:strokeWidth="2.5"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000"
-        android:pathData="M 61.8,30.2 L 67.2,30.2 M 64.5,27.5 L 64.5,32.9 M 70.8,30.2 L 76.2,30.2 M 73.5,27.5 L 73.5,32.9" />
+        <!-- Ojo izquierdo -->
+        <path
+            android:fillColor="#F6FCFF"
+            android:pathData="M 43.1,47.2 L 45.3,47.2 A 1.3,1.3 0 0 1 46.6,48.5 L 46.6,55.8 A 1.3,1.3 0 0 1 45.3,57.1 L 43.1,57.1 A 1.3,1.3 0 0 1 41.8,55.8 L 41.8,48.5 A 1.3,1.3 0 0 1 43.1,47.2 Z" />
 
-    <!-- Corchetes < > (transform aplicado manualmente: scale 0.78 sobre centro 54,55) -->
-    <!-- M 26.2,46 -> 54 + (26.2-54)*0.78 = 54 - 21.684 = 32.316 ; 55 + (46-55)*0.78 = 55 - 7.02 = 47.98 -->
-    <path
-        android:strokeColor="#1E90FF"
-        android:strokeWidth="2.34"
-        android:strokeLineCap="butt"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000"
-        android:pathData="M 32.32,47.98 L 25.53,55 L 32.32,62.02" />
+        <!-- Ojo derecho -->
+        <path
+            android:fillColor="#F6FCFF"
+            android:pathData="M 62.7,47.2 L 64.9,47.2 A 1.3,1.3 0 0 1 66.2,48.5 L 66.2,55.8 A 1.3,1.3 0 0 1 64.9,57.1 L 62.7,57.1 A 1.3,1.3 0 0 1 61.4,55.8 L 61.4,48.5 A 1.3,1.3 0 0 1 62.7,47.2 Z" />
 
-    <path
-        android:strokeColor="#1E90FF"
-        android:strokeWidth="2.34"
-        android:strokeLineCap="butt"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000"
-        android:pathData="M 75.68,47.98 L 82.47,55 L 75.68,62.02" />
+        <!-- Sonrisa -->
+        <path
+            android:strokeWidth="2.7"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:fillColor="#00000000"
+            android:pathData="M 42.5,62 L 42.5,63.3 C 42.5,65.8 44.4,66.8 46.8,66.8 C 49.2,66.8 50.7,67.6 51.7,69.3 C 52.4,70.4 53.1,70.9 54,70.9 C 54.9,70.9 55.6,70.4 56.3,69.3 C 57.3,67.6 58.8,66.8 61.2,66.8 C 63.6,66.8 65.5,65.8 65.5,63.3 L 65.5,62">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="0"
+                    android:startY="28"
+                    android:endX="0"
+                    android:endY="82">
+                    <item android:color="#7CF0FF" android:offset="0"/>
+                    <item android:color="#35B8FF" android:offset="0.45"/>
+                    <item android:color="#1677E8" android:offset="1"/>
+                </gradient>
+            </aapt:attr>
+        </path>
 
-    <!-- Ojo izquierdo -->
-    <path
-        android:fillColor="#E6E6E6"
-        android:pathData="M 43.2,46.5 L 45.8,46.5 A 1,1 0 0 1 46.8,47.5 L 46.8,56.5 A 1,1 0 0 1 45.8,57.5 L 43.2,57.5 A 1,1 0 0 1 42.2,56.5 L 42.2,47.5 A 1,1 0 0 1 43.2,46.5 Z" />
-
-    <!-- Ojo derecho -->
-    <path
-        android:fillColor="#E6E6E6"
-        android:pathData="M 62.2,46.5 L 64.8,46.5 A 1,1 0 0 1 65.8,47.5 L 65.8,56.5 A 1,1 0 0 1 64.8,57.5 L 62.2,57.5 A 1,1 0 0 1 61.2,56.5 L 61.2,47.5 A 1,1 0 0 1 62.2,46.5 Z" />
-
-    <!-- Sonrisa -->
-    <path
-        android:strokeColor="#1E90FF"
-        android:strokeWidth="2.9"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000"
-        android:pathData="M 42.5,62 L 42.5,63.3 C 42.5,65.8 44.4,66.8 46.8,66.8 C 49.2,66.8 50.7,67.6 51.7,69.3 C 52.4,70.4 53.1,70.9 54,70.9 C 54.9,70.9 55.6,70.4 56.3,69.3 C 57.3,67.6 58.8,66.8 61.2,66.8 C 63.6,66.8 65.5,65.8 65.5,63.3 L 65.5,62" />
+    </group>
 
 </vector>
