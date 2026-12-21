@@ -307,9 +307,11 @@
             android:visibility="gone">
 
             <ImageView
+                android:id="@+id/ivEmptyFolderIcon"
                 android:layout_width="60dp"
                 android:layout_height="60dp"
                 android:src="@drawable/ic_folder_empty"
+                android:tint="#35B8FF"
                 android:contentDescription="@null" />
 
             <TextView
