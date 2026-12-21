@@ -126,28 +126,28 @@
             android:layout_height="1dp"
             android:background="@color/border_subtle" />
 
-        <!-- Zona de pestañas con divisoria integrada bajo inactivas y botón '+' enmarcado -->
-        <HorizontalScrollView
-            android:id="@+id/editorTabsScroll"
+        <!-- Zona de pestañas con divisoria de lado a lado y botón '+' conectado abajo -->
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="42dp"
-            android:background="@color/bg_dark"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:paddingTop="5dp"
-            android:scrollbars="none"
-            android:overScrollMode="never">
+            android:background="@color/bg_dark">
 
-            <FrameLayout
-                android:layout_width="wrap_content"
-                android:layout_height="match_parent">
+            <!-- Franja divisoria completa hasta el final -->
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_gravity="bottom"
+                android:background="@color/border_subtle" />
 
-                <!-- Línea divisoria continua de 1dp detrás de las pestañas -->
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_gravity="bottom"
-                    android:background="@color/border_subtle" />
+            <HorizontalScrollView
+                android:id="@+id/editorTabsScroll"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:paddingTop="5dp"
+                android:scrollbars="none"
+                android:overScrollMode="never">
 
                 <LinearLayout
                     android:layout_width="wrap_content"
@@ -164,18 +164,18 @@
 
                     <ImageButton
                         android:id="@+id/btnNewTabFile"
-                        android:layout_width="36dp"
+                        android:layout_width="38dp"
                         android:layout_height="36dp"
                         android:layout_marginStart="6dp"
-                        android:layout_marginBottom="4dp"
+                        android:layout_marginBottom="0dp"
                         android:background="@drawable/bg_tab_new_file"
                         android:src="@drawable/ic_add_file"
                         android:scaleType="centerInside"
                         android:contentDescription="Nuevo archivo"
                         android:focusable="false" />
                 </LinearLayout>
-            </FrameLayout>
-        </HorizontalScrollView>
+            </HorizontalScrollView>
+        </FrameLayout>
 
         <!-- Editor -->
         <com.example.cppeditor.EditorView
