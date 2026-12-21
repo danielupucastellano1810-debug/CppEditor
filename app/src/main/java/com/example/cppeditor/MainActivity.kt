@@ -63,7 +63,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var emptyFolderState: LinearLayout
     private lateinit var explorerScroll: ScrollView
     private lateinit var explorerContainer: LinearLayout
-    private lateinit var tvExplorerRootTitle: TextView
     private lateinit var btnExplorerSettings: ImageButton
     private lateinit var btnCloseFolder: Button
     private lateinit var btnNewFile: ImageButton
@@ -130,7 +129,6 @@ class MainActivity : AppCompatActivity() {
         emptyFolderState = findViewById(R.id.emptyFolderState)
         explorerScroll = findViewById(R.id.explorerScroll)
         explorerContainer = findViewById(R.id.explorerContainer)
-        tvExplorerRootTitle = findViewById(R.id.tvExplorerRootTitle)
         btnExplorerSettings = findViewById(R.id.btnExplorerSettings)
         btnCloseFolder = findViewById(R.id.btnCloseFolder)
         btnNewFile = findViewById(R.id.btnNewFile)
@@ -462,16 +460,19 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(
                     (12 * density).toInt(),
-                    (6 * density).toInt(),
+                    (8 * density).toInt(),
                     (10 * density).toInt(),
-                    (6 * density).toInt()
+                    (7 * density).toInt()
                 )
-                setBackgroundResource(if (isActive) R.drawable.bg_tab_active else R.drawable.bg_tab_inactive)
+                setBackgroundResource(if (isActive) R.drawable.bg_tab_active_top else R.drawable.bg_tab_inactive)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
+                    if (isActive) (37 * density).toInt() else (33 * density).toInt()
                 ).apply {
                     rightMargin = (4 * density).toInt()
+                    if (!isActive) {
+                        bottomMargin = (1 * density).toInt()
+                    }
                 }
                 setOnClickListener { switchToTab(index) }
             }
@@ -590,7 +591,6 @@ class MainActivity : AppCompatActivity() {
         if (root == null || !root.exists() || !root.isDirectory) {
             emptyFolderState.visibility = View.VISIBLE
             explorerScroll.visibility = View.GONE
-            tvExplorerRootTitle.text = "Sin carpeta"
             btnNewFile.alpha = 0.45f
             btnNewFolder.alpha = 0.45f
             return
@@ -598,7 +598,6 @@ class MainActivity : AppCompatActivity() {
 
         emptyFolderState.visibility = View.GONE
         explorerScroll.visibility = View.VISIBLE
-        tvExplorerRootTitle.text = root.name
         btnNewFile.alpha = 1f
         btnNewFolder.alpha = 1f
         saveRootDirPref(root.absolutePath)
