@@ -5,56 +5,59 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Marco redondeado superior-izquierdo -->
+    <!-- Superior-izquierda (cortado en 29.5,48.0 y 59.5,31.5) -->
     <path
         android:strokeColor="#1E90FF"
         android:strokeWidth="3.2"
-        android:fillColor="#00000000"
         android:strokeLineCap="butt"
         android:strokeLineJoin="round"
+        android:fillColor="#00000000"
         android:pathData="M 59.5,31.5 L 40.5,31.5 A 11,11 0 0 0 29.5,42.5 L 29.5,48.0" />
 
-    <!-- Contorno inferior completo -->
+    <!-- Contorno inferior -->
     <path
         android:strokeColor="#1E90FF"
         android:strokeWidth="3.2"
-        android:fillColor="#00000000"
         android:strokeLineCap="butt"
         android:strokeLineJoin="round"
+        android:fillColor="#00000000"
         android:pathData="M 29.5,58.0 L 29.5,68.5 A 11,11 0 0 0 40.5,79.5 L 67.5,79.5 A 11,11 0 0 0 78.5,68.5 L 78.5,58.0" />
 
-    <!-- Marco superior-derecho -->
+    <!-- Superior-derecha -->
     <path
         android:strokeColor="#1E90FF"
         android:strokeWidth="3.2"
-        android:fillColor="#00000000"
         android:strokeLineCap="butt"
         android:strokeLineJoin="round"
+        android:fillColor="#00000000"
         android:pathData="M 78.5,47.5 L 78.5,42.5 A 11,11 0 0 0 75.95,35.46" />
 
-    <!-- Signos ++ arriba a la derecha (segundo + desplazado +2 en X) -->
+    <!-- Signos + -->
     <path
         android:strokeColor="#38A3FF"
         android:strokeWidth="2.5"
-        android:fillColor="#00000000"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
+        android:fillColor="#00000000"
         android:pathData="M 61.8,30.2 L 67.2,30.2 M 64.5,27.5 L 64.5,32.9 M 70.8,30.2 L 76.2,30.2 M 73.5,27.5 L 73.5,32.9" />
 
-    <!-- Corchetes < > escalados (0.78 alrededor de 54,55) -->
-    <group
-        android:translateX="54"
-        android:translateY="55"
-        android:scaleX="0.78"
-        android:scaleY="0.78">
-        <path
-            android:strokeColor="#1E90FF"
-            android:strokeWidth="3.0"
-            android:fillColor="#00000000"
-            android:strokeLineCap="butt"
-            android:strokeLineJoin="round"
-            android:pathData="M -27.8,-9 L -36.5,0 L -27.8,9 M 27.8,-9 L 36.5,0 L 27.8,9" />
-    </group>
+    <!-- Corchetes < > (transform aplicado manualmente: scale 0.78 sobre centro 54,55) -->
+    <!-- M 26.2,46 -> 54 + (26.2-54)*0.78 = 54 - 21.684 = 32.316 ; 55 + (46-55)*0.78 = 55 - 7.02 = 47.98 -->
+    <path
+        android:strokeColor="#1E90FF"
+        android:strokeWidth="2.34"
+        android:strokeLineCap="butt"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M 32.32,47.98 L 25.53,55 L 32.32,62.02" />
+
+    <path
+        android:strokeColor="#1E90FF"
+        android:strokeWidth="2.34"
+        android:strokeLineCap="butt"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M 75.68,47.98 L 82.47,55 L 75.68,62.02" />
 
     <!-- Ojo izquierdo -->
     <path
@@ -70,8 +73,9 @@
     <path
         android:strokeColor="#1E90FF"
         android:strokeWidth="2.9"
-        android:fillColor="#00000000"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
+        android:fillColor="#00000000"
         android:pathData="M 42.5,62 L 42.5,63.3 C 42.5,65.8 44.4,66.8 46.8,66.8 C 49.2,66.8 50.7,67.6 51.7,69.3 C 52.4,70.4 53.1,70.9 54,70.9 C 54.9,70.9 55.6,70.4 56.3,69.3 C 57.3,67.6 58.8,66.8 61.2,66.8 C 63.6,66.8 65.5,65.8 65.5,63.3 L 65.5,62" />
+
 </vector>
