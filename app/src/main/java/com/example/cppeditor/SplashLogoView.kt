@@ -25,7 +25,9 @@ class SplashLogoView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     private var eyeOpenProgress = 0f
-    private var dripProgress = 0f
+    private var plus1Progress = 0f
+    private var plus2Progress = 0f
+    private var frameProgress = 0f
     private var animSet: AnimatorSet? = null
 
     private val bgBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -57,7 +59,8 @@ class SplashLogoView @JvmOverloads constructor(
     }
 
     private val pathFrame = Path()
-    private val pathPlus = Path()
+    private val pathPlus1 = Path()
+    private val pathPlus2 = Path()
     private val pathMouth = Path()
     private val leftEyeRect = RectF()
     private val rightEyeRect = RectF()
@@ -97,12 +100,15 @@ class SplashLogoView @JvmOverloads constructor(
     fun startIntroAnimation(onBodyReady: () -> Unit) {
         animSet?.cancel()
         eyeOpenProgress = 0f
-        dripProgress = 0f
+        plus1Progress = 0f
+        plus2Progress = 0f
+        frameProgress = 0f
         invalidate()
 
+        // 1. Abrir los ojos
         val eyeAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-            startDelay = 200L
-            duration = 320L
+            startDelay = 120L
+            duration = 300L
             interpolator = OvershootInterpolator(1.1f)
             addUpdateListener {
                 eyeOpenProgress = it.animatedValue as Float
@@ -110,19 +116,37 @@ class SplashLogoView @JvmOverloads constructor(
             }
         }
 
-        val dripAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+        // 2. Primer '+'
+        val plus1Anim = ValueAnimator.ofFloat(0f, 1f).apply {
             startDelay = 420L
-            duration = 640L
-            interpolator = AccelerateDecelerateInterpolator()
+            duration = 190L
+            interpolator = OvershootInterpolator(1.25f)
             addUpdateListener {
-                dripProgress = it.animatedValue as Float
+                plus1Progress = it.animatedValue as Float
                 invalidate()
             }
         }
 
-        val revealNameAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-            startDelay = 1100L
-            duration = 10L
+        // 3. Segundo '+'
+        val plus2Anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            startDelay = 600L
+            duration = 190L
+            interpolator = OvershootInterpolator(1.25f)
+            addUpdateListener {
+                plus2Progress = it.animatedValue as Float
+                invalidate()
+            }
+        }
+
+        // 4. Marco + sonrisa al final
+        val frameAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            startDelay = 820L
+            duration = 420L
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener {
+                frameProgress = it.animatedValue as Float
+                invalidate()
+            }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     onBodyReady()
@@ -131,7 +155,7 @@ class SplashLogoView @JvmOverloads constructor(
         }
 
         animSet = AnimatorSet().apply {
-            playTogether(eyeAnim, dripAnim, revealNameAnim)
+            playTogether(eyeAnim, plus1Anim, plus2Anim, frameAnim)
             start()
         }
     }
@@ -152,7 +176,7 @@ class SplashLogoView @JvmOverloads constructor(
         canvas.save()
         canvas.translate(offsetX, offsetY)
 
-        // Fondo oscuro redondeado del badge (mismo tono que el icono)
+        // Badge oscuro redondeado del icono
         val badgeRadius = 26f * scale
         canvas.drawRoundRect(
             6f * scale,
@@ -166,12 +190,12 @@ class SplashLogoView @JvmOverloads constructor(
 
         canvas.scale(scale, scale)
 
-        // Escalado y centrado igual que ic_launcher_foreground.xml
+        // Escalado y centrado coincidente con el icono
         canvas.save()
-        canvas.translate(14.04f, 14.52f)
-        canvas.scale(0.74f, 0.74f)
+        canvas.translate(11.88f, 12.39f)
+        canvas.scale(0.78f, 0.78f)
 
-        // 1. Ojos rectangulares con esquinas suaves
+        // 1. Ojos
         if (eyeOpenProgress > 0.001f) {
             val fullH = 9.9f
             val h = (fullH * eyeOpenProgress).coerceAtLeast(1.4f)
@@ -184,70 +208,100 @@ class SplashLogoView @JvmOverloads constructor(
             canvas.drawRoundRect(rightEyeRect, 1.3f, 1.3f, eyePaint)
         }
 
-        // 2. Contorno continuo, ++ y sonrisa con entrada suave
-        if (dripProgress > 0.001f) {
-            drawPart(canvas, 0.00f, 0.88f, -10f) {
-                pathFrame.reset()
-                pathFrame.moveTo(58.5f, 31.5f)
-                pathFrame.lineTo(40.5f, 31.5f)
-                pathFrame.arcTo(RectF(29.5f, 31.5f, 51.5f, 53.5f), 270f, -90f, false)
-                pathFrame.lineTo(29.5f, 48.5f)
-                pathFrame.lineTo(24.5f, 55f)
-                pathFrame.lineTo(29.5f, 61.5f)
-                pathFrame.lineTo(29.5f, 68.5f)
-                pathFrame.arcTo(RectF(29.5f, 57.5f, 51.5f, 79.5f), 180f, -90f, false)
-                pathFrame.lineTo(67.5f, 79.5f)
-                pathFrame.arcTo(RectF(56.5f, 57.5f, 78.5f, 79.5f), 90f, -90f, false)
-                pathFrame.lineTo(78.5f, 61.5f)
-                pathFrame.lineTo(83.5f, 55f)
-                pathFrame.lineTo(78.5f, 48.5f)
-                pathFrame.lineTo(78.5f, 42.5f)
-                pathFrame.arcTo(RectF(56.5f, 31.5f, 78.5f, 53.5f), 0f, -38f, false)
-                canvas.drawPath(pathFrame, framePaint)
+        // 2. Primer '+'
+        if (plus1Progress > 0.001f) {
+            drawPopPart(canvas, plus1Progress, 64.1f, 29.5f, -6f) {
+                pathPlus1.reset()
+                pathPlus1.moveTo(61.8f, 29.5f); pathPlus1.lineTo(66.4f, 29.5f)
+                pathPlus1.moveTo(64.1f, 27.2f); pathPlus1.lineTo(64.1f, 31.8f)
+                val prevAlpha = plusPaint.alpha
+                plusPaint.alpha = (plus1Progress.coerceIn(0f, 1f) * 255).toInt()
+                canvas.drawPath(pathPlus1, plusPaint)
+                plusPaint.alpha = prevAlpha
             }
+        }
 
-            drawPart(canvas, 0.14f, 0.94f, -12f) {
-                pathPlus.reset()
-                pathPlus.moveTo(61.8f, 29.5f); pathPlus.lineTo(66.4f, 29.5f)
-                pathPlus.moveTo(64.1f, 27.2f); pathPlus.lineTo(64.1f, 31.8f)
-                pathPlus.moveTo(68.8f, 29.5f); pathPlus.lineTo(73.4f, 29.5f)
-                pathPlus.moveTo(71.1f, 27.2f); pathPlus.lineTo(71.1f, 31.8f)
-                canvas.drawPath(pathPlus, plusPaint)
+        // 3. Segundo '+'
+        if (plus2Progress > 0.001f) {
+            drawPopPart(canvas, plus2Progress, 71.1f, 29.5f, -6f) {
+                pathPlus2.reset()
+                pathPlus2.moveTo(68.8f, 29.5f); pathPlus2.lineTo(73.4f, 29.5f)
+                pathPlus2.moveTo(71.1f, 27.2f); pathPlus2.lineTo(71.1f, 31.8f)
+                val prevAlpha = plusPaint.alpha
+                plusPaint.alpha = (plus2Progress.coerceIn(0f, 1f) * 255).toInt()
+                canvas.drawPath(pathPlus2, plusPaint)
+                plusPaint.alpha = prevAlpha
             }
+        }
 
-            drawPart(canvas, 0.22f, 1.00f, -8f) {
-                pathMouth.reset()
-                pathMouth.moveTo(42.5f, 62f)
-                pathMouth.lineTo(42.5f, 63.3f)
-                pathMouth.cubicTo(42.5f, 65.8f, 44.4f, 66.8f, 46.8f, 66.8f)
-                pathMouth.cubicTo(49.2f, 66.8f, 50.7f, 67.6f, 51.7f, 69.3f)
-                pathMouth.cubicTo(52.4f, 70.4f, 53.1f, 70.9f, 54f, 70.9f)
-                pathMouth.cubicTo(54.9f, 70.9f, 55.6f, 70.4f, 56.3f, 69.3f)
-                pathMouth.cubicTo(57.3f, 67.6f, 58.8f, 66.8f, 61.2f, 66.8f)
-                pathMouth.cubicTo(63.6f, 66.8f, 65.5f, 65.8f, 65.5f, 63.3f)
-                pathMouth.lineTo(65.5f, 62f)
-                canvas.drawPath(pathMouth, mouthPaint)
-            }
+        // 4. Marco + sonrisa al final
+        if (frameProgress > 0.001f) {
+            val eased = 1f - (1f - frameProgress) * (1f - frameProgress) * (1f - frameProgress)
+            val ty = -8f * (1f - eased)
+
+            canvas.save()
+            canvas.translate(0f, ty)
+
+            val prevFrameAlpha = framePaint.alpha
+            val prevMouthAlpha = mouthPaint.alpha
+            val alphaInt = (eased * 255).toInt().coerceIn(0, 255)
+            framePaint.alpha = alphaInt
+            mouthPaint.alpha = alphaInt
+
+            pathFrame.reset()
+            pathFrame.moveTo(58.5f, 31.5f)
+            pathFrame.lineTo(40.5f, 31.5f)
+            pathFrame.arcTo(RectF(29.5f, 31.5f, 51.5f, 53.5f), 270f, -90f, false)
+            pathFrame.lineTo(29.5f, 48.5f)
+            pathFrame.lineTo(24.5f, 55f)
+            pathFrame.lineTo(29.5f, 61.5f)
+            pathFrame.lineTo(29.5f, 68.5f)
+            pathFrame.arcTo(RectF(29.5f, 57.5f, 51.5f, 79.5f), 180f, -90f, false)
+            pathFrame.lineTo(67.5f, 79.5f)
+            pathFrame.arcTo(RectF(56.5f, 57.5f, 78.5f, 79.5f), 90f, -90f, false)
+            pathFrame.lineTo(78.5f, 61.5f)
+            pathFrame.lineTo(83.5f, 55f)
+            pathFrame.lineTo(78.5f, 48.5f)
+            pathFrame.lineTo(78.5f, 42.5f)
+            pathFrame.arcTo(RectF(56.5f, 31.5f, 78.5f, 53.5f), 0f, -38f, false)
+            canvas.drawPath(pathFrame, framePaint)
+
+            pathMouth.reset()
+            pathMouth.moveTo(42.5f, 62f)
+            pathMouth.lineTo(42.5f, 63.3f)
+            pathMouth.cubicTo(42.5f, 65.8f, 44.4f, 66.8f, 46.8f, 66.8f)
+            pathMouth.cubicTo(49.2f, 66.8f, 50.7f, 67.6f, 51.7f, 69.3f)
+            pathMouth.cubicTo(52.4f, 70.4f, 53.1f, 70.9f, 54f, 70.9f)
+            pathMouth.cubicTo(54.9f, 70.9f, 55.6f, 70.4f, 56.3f, 69.3f)
+            pathMouth.cubicTo(57.3f, 67.6f, 58.8f, 66.8f, 61.2f, 66.8f)
+            pathMouth.cubicTo(63.6f, 66.8f, 65.5f, 65.8f, 65.5f, 63.3f)
+            pathMouth.lineTo(65.5f, 62f)
+            canvas.drawPath(pathMouth, mouthPaint)
+
+            framePaint.alpha = prevFrameAlpha
+            mouthPaint.alpha = prevMouthAlpha
+            canvas.restore()
         }
 
         canvas.restore()
         canvas.restore()
     }
 
-    private inline fun drawPart(
+    private inline fun drawPopPart(
         canvas: Canvas,
-        start: Float,
-        end: Float,
-        startOffsetY: Float,
+        progress: Float,
+        pivotX: Float,
+        pivotY: Float,
+        offsetY: Float,
         drawBlock: () -> Unit
     ) {
-        val raw = ((dripProgress - start) / (end - start)).coerceIn(0f, 1f)
-        if (raw <= 0f) return
-        val eased = 1f - (1f - raw) * (1f - raw) * (1f - raw)
-        val ty = startOffsetY * (1f - eased)
+        val clamped = progress.coerceIn(0f, 1.2f)
+        val scale = (0.35f + 0.65f * clamped).coerceAtLeast(0f)
+        val ty = offsetY * (1f - progress.coerceIn(0f, 1f))
 
         canvas.save()
         canvas.translate(0f, ty)
+        canvas.scale(scale, scale, pivotX, pivotY)
         drawBlock()
         canvas.restore()
     }
