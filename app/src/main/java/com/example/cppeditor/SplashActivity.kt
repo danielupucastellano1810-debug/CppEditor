@@ -20,6 +20,9 @@ class SplashActivity : AppCompatActivity() {
         val root = findViewById<View>(R.id.splashRoot)
         val logoView = findViewById<SplashLogoView>(R.id.splashLogoView)
         val tvAppName = findViewById<View>(R.id.tvAppName)
+        val tvStudioCredit = findViewById<View>(R.id.tvStudioCredit)
+
+        tvStudioCredit.translationY = 6f * resources.displayMetrics.density
 
         // Precalienta en segundo plano mientras corre la intro
         Thread {
@@ -30,6 +33,14 @@ class SplashActivity : AppCompatActivity() {
             tvAppName.animate()
                 .alpha(1f)
                 .translationY(0f)
+                .setDuration(260L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+
+            tvStudioCredit.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(90L)
                 .setDuration(260L)
                 .setInterpolator(DecelerateInterpolator())
                 .start()
