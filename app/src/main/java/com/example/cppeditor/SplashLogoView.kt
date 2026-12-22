@@ -7,9 +7,11 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -26,47 +28,71 @@ class SplashLogoView @JvmOverloads constructor(
     private var dripProgress = 0f
     private var animSet: AnimatorSet? = null
 
-    private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1E90FF")
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.BUTT
-        strokeJoin = Paint.Join.ROUND
+    private val bgBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#1B2430")
+        style = Paint.Style.FILL
     }
 
-    private val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1E90FF")
+    private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.BUTT
         strokeJoin = Paint.Join.ROUND
     }
 
     private val plusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#38A3FF")
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
 
     private val mouthPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1E90FF")
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
 
     private val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E6E6E6")
+        color = Color.parseColor("#F6FCFF")
         style = Paint.Style.FILL
     }
 
-    private val pathTopLeft = Path()
-    private val pathBottom = Path()
-    private val pathTopRight = Path()
+    private val pathFrame = Path()
     private val pathPlus = Path()
-    private val pathBrackets = Path()
     private val pathMouth = Path()
     private val leftEyeRect = RectF()
     private val rightEyeRect = RectF()
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        val size = min(w, h).toFloat()
+        if (size <= 0f) return
+        val scale = size / 108f
+
+        val bodyShader = LinearGradient(
+            0f, 28f * scale,
+            0f, 82f * scale,
+            intArrayOf(
+                Color.parseColor("#7CF0FF"),
+                Color.parseColor("#35B8FF"),
+                Color.parseColor("#1677E8")
+            ),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        framePaint.shader = bodyShader
+        mouthPaint.shader = bodyShader
+
+        plusPaint.shader = LinearGradient(
+            61f * scale, 27f * scale,
+            74f * scale, 32f * scale,
+            intArrayOf(
+                Color.parseColor("#D6FBFF"),
+                Color.parseColor("#35B8FF")
+            ),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
 
     fun startIntroAnimation(onBodyReady: () -> Unit) {
         animSet?.cancel()
@@ -85,8 +111,8 @@ class SplashLogoView @JvmOverloads constructor(
         }
 
         val dripAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-            startDelay = 480L
-            duration = 680L
+            startDelay = 420L
+            duration = 640L
             interpolator = AccelerateDecelerateInterpolator()
             addUpdateListener {
                 dripProgress = it.animatedValue as Float
@@ -95,7 +121,7 @@ class SplashLogoView @JvmOverloads constructor(
         }
 
         val revealNameAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-            startDelay = 1180L
+            startDelay = 1100L
             duration = 10L
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
@@ -120,78 +146,76 @@ class SplashLogoView @JvmOverloads constructor(
         val offsetY = (height - size) * 0.5f
 
         framePaint.strokeWidth = 3.2f * scale
-        bracketPaint.strokeWidth = 3.0f * scale
         plusPaint.strokeWidth = 2.5f * scale
-        mouthPaint.strokeWidth = 2.9f * scale
+        mouthPaint.strokeWidth = 2.7f * scale
 
         canvas.save()
         canvas.translate(offsetX, offsetY)
+
+        // Fondo oscuro redondeado del badge (mismo tono que el icono)
+        val badgeRadius = 26f * scale
+        canvas.drawRoundRect(
+            6f * scale,
+            6f * scale,
+            102f * scale,
+            102f * scale,
+            badgeRadius,
+            badgeRadius,
+            bgBadgePaint
+        )
+
         canvas.scale(scale, scale)
 
-        // 1. Ojos rectangulares con esquinas suaves (mismo rectángulo del SVG)
-        if (eyeOpenProgress > 0.001f) {
-            val fullH = 11f
-            val h = (fullH * eyeOpenProgress).coerceAtLeast(1.2f)
-            val top = 52f - h * 0.5f
-            val bottom = 52f + h * 0.5f
+        // Escalado y centrado igual que ic_launcher_foreground.xml
+        canvas.save()
+        canvas.translate(14.04f, 14.52f)
+        canvas.scale(0.74f, 0.74f)
 
-            leftEyeRect.set(42.2f, top, 46.8f, bottom)
-            rightEyeRect.set(61.2f, top, 65.8f, bottom)
-            canvas.drawRoundRect(leftEyeRect, 1f, 1f, eyePaint)
-            canvas.drawRoundRect(rightEyeRect, 1f, 1f, eyePaint)
+        // 1. Ojos rectangulares con esquinas suaves
+        if (eyeOpenProgress > 0.001f) {
+            val fullH = 9.9f
+            val h = (fullH * eyeOpenProgress).coerceAtLeast(1.4f)
+            val top = 52.15f - h * 0.5f
+            val bottom = 52.15f + h * 0.5f
+
+            leftEyeRect.set(41.8f, top, 46.6f, bottom)
+            rightEyeRect.set(61.4f, top, 66.2f, bottom)
+            canvas.drawRoundRect(leftEyeRect, 1.3f, 1.3f, eyePaint)
+            canvas.drawRoundRect(rightEyeRect, 1.3f, 1.3f, eyePaint)
         }
 
-        // 2. Marco, ++, corchetes < > y sonrisa con entrada suave sin deformar
+        // 2. Contorno continuo, ++ y sonrisa con entrada suave
         if (dripProgress > 0.001f) {
-            drawPart(canvas, 0.00f, 0.85f, -12f) {
-                pathTopLeft.reset()
-                pathTopLeft.moveTo(59.5f, 31.5f)
-                pathTopLeft.lineTo(40.5f, 31.5f)
-                pathTopLeft.arcTo(RectF(29.5f, 31.5f, 51.5f, 53.5f), 270f, -90f, false)
-                pathTopLeft.lineTo(29.5f, 48.0f)
-                canvas.drawPath(pathTopLeft, framePaint)
-
-                pathBottom.reset()
-                pathBottom.moveTo(29.5f, 58.0f)
-                pathBottom.lineTo(29.5f, 68.5f)
-                pathBottom.arcTo(RectF(29.5f, 57.5f, 51.5f, 79.5f), 180f, -90f, false)
-                pathBottom.lineTo(67.5f, 79.5f)
-                pathBottom.arcTo(RectF(56.5f, 57.5f, 78.5f, 79.5f), 90f, -90f, false)
-                pathBottom.lineTo(78.5f, 58.0f)
-                canvas.drawPath(pathBottom, framePaint)
-
-                pathTopRight.reset()
-                pathTopRight.moveTo(78.5f, 47.5f)
-                pathTopRight.lineTo(78.5f, 42.5f)
-                pathTopRight.arcTo(RectF(56.5f, 31.5f, 78.5f, 53.5f), 0f, -38f, false)
-                canvas.drawPath(pathTopRight, framePaint)
+            drawPart(canvas, 0.00f, 0.88f, -10f) {
+                pathFrame.reset()
+                pathFrame.moveTo(58.5f, 31.5f)
+                pathFrame.lineTo(40.5f, 31.5f)
+                pathFrame.arcTo(RectF(29.5f, 31.5f, 51.5f, 53.5f), 270f, -90f, false)
+                pathFrame.lineTo(29.5f, 48.5f)
+                pathFrame.lineTo(24.5f, 55f)
+                pathFrame.lineTo(29.5f, 61.5f)
+                pathFrame.lineTo(29.5f, 68.5f)
+                pathFrame.arcTo(RectF(29.5f, 57.5f, 51.5f, 79.5f), 180f, -90f, false)
+                pathFrame.lineTo(67.5f, 79.5f)
+                pathFrame.arcTo(RectF(56.5f, 57.5f, 78.5f, 79.5f), 90f, -90f, false)
+                pathFrame.lineTo(78.5f, 61.5f)
+                pathFrame.lineTo(83.5f, 55f)
+                pathFrame.lineTo(78.5f, 48.5f)
+                pathFrame.lineTo(78.5f, 42.5f)
+                pathFrame.arcTo(RectF(56.5f, 31.5f, 78.5f, 53.5f), 0f, -38f, false)
+                canvas.drawPath(pathFrame, framePaint)
             }
 
-            drawPart(canvas, 0.14f, 0.92f, -14f) {
+            drawPart(canvas, 0.14f, 0.94f, -12f) {
                 pathPlus.reset()
-                pathPlus.moveTo(61.8f, 30.2f); pathPlus.lineTo(67.2f, 30.2f)
-                pathPlus.moveTo(64.5f, 27.5f); pathPlus.lineTo(64.5f, 32.9f)
-                pathPlus.moveTo(70.8f, 30.2f); pathPlus.lineTo(76.2f, 30.2f)
-                pathPlus.moveTo(73.5f, 27.5f); pathPlus.lineTo(73.5f, 32.9f)
+                pathPlus.moveTo(61.8f, 29.5f); pathPlus.lineTo(66.4f, 29.5f)
+                pathPlus.moveTo(64.1f, 27.2f); pathPlus.lineTo(64.1f, 31.8f)
+                pathPlus.moveTo(68.8f, 29.5f); pathPlus.lineTo(73.4f, 29.5f)
+                pathPlus.moveTo(71.1f, 27.2f); pathPlus.lineTo(71.1f, 31.8f)
                 canvas.drawPath(pathPlus, plusPaint)
             }
 
-            drawPart(canvas, 0.10f, 0.90f, -8f) {
-                canvas.save()
-                canvas.translate(54f, 55f)
-                canvas.scale(0.78f, 0.78f)
-                pathBrackets.reset()
-                pathBrackets.moveTo(26.2f - 54f, 46f - 55f)
-                pathBrackets.lineTo(17.5f - 54f, 55f - 55f)
-                pathBrackets.lineTo(26.2f - 54f, 64f - 55f)
-                pathBrackets.moveTo(81.8f - 54f, 46f - 55f)
-                pathBrackets.lineTo(90.5f - 54f, 55f - 55f)
-                pathBrackets.lineTo(81.8f - 54f, 64f - 55f)
-                canvas.drawPath(pathBrackets, bracketPaint)
-                canvas.restore()
-            }
-
-            drawPart(canvas, 0.22f, 1.00f, -10f) {
+            drawPart(canvas, 0.22f, 1.00f, -8f) {
                 pathMouth.reset()
                 pathMouth.moveTo(42.5f, 62f)
                 pathMouth.lineTo(42.5f, 63.3f)
@@ -206,6 +230,7 @@ class SplashLogoView @JvmOverloads constructor(
             }
         }
 
+        canvas.restore()
         canvas.restore()
     }
 
