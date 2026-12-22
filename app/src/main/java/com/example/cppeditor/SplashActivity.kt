@@ -74,7 +74,7 @@ class SplashActivity : AppCompatActivity() {
             handler.postDelayed({
                 animationFinished = true
                 tryOpenEditor()
-            }, 680L)
+            }, 420L)
         }
     }
 
