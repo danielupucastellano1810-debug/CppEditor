@@ -30,6 +30,8 @@ class SplashLogoView @JvmOverloads constructor(
     private var frameProgress = 0f
     private var animSet: AnimatorSet? = null
 
+    private var lastShaderSize = -1f
+
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.BUTT
@@ -60,15 +62,14 @@ class SplashLogoView @JvmOverloads constructor(
     private val leftEyeRect = RectF()
     private val rightEyeRect = RectF()
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        val size = min(w, h).toFloat()
-        if (size <= 0f) return
-        val scale = size / 108f
+    private fun ensureShaders(viewScale: Float) {
+        if (lastShaderSize == viewScale) return
+        lastShaderSize = viewScale
 
+        // Coordenadas en el espacio del grupo interno (0..108)
         val bodyShader = LinearGradient(
-            0f, 28f * scale,
-            0f, 82f * scale,
+            0f, 28f,
+            0f, 82f,
             intArrayOf(
                 Color.parseColor("#7CF0FF"),
                 Color.parseColor("#35B8FF"),
@@ -81,8 +82,8 @@ class SplashLogoView @JvmOverloads constructor(
         mouthPaint.shader = bodyShader
 
         plusPaint.shader = LinearGradient(
-            61f * scale, 27f * scale,
-            74f * scale, 32f * scale,
+            61f, 27f,
+            74f, 32f,
             intArrayOf(
                 Color.parseColor("#D6FBFF"),
                 Color.parseColor("#35B8FF")
@@ -100,7 +101,6 @@ class SplashLogoView @JvmOverloads constructor(
         frameProgress = 0f
         invalidate()
 
-        // 1. Abrir los ojos
         val eyeAnim = ValueAnimator.ofFloat(0f, 1f).apply {
             startDelay = 120L
             duration = 300L
@@ -111,7 +111,6 @@ class SplashLogoView @JvmOverloads constructor(
             }
         }
 
-        // 2. Primer '+'
         val plus1Anim = ValueAnimator.ofFloat(0f, 1f).apply {
             startDelay = 420L
             duration = 190L
@@ -122,7 +121,6 @@ class SplashLogoView @JvmOverloads constructor(
             }
         }
 
-        // 3. Segundo '+'
         val plus2Anim = ValueAnimator.ofFloat(0f, 1f).apply {
             startDelay = 600L
             duration = 190L
@@ -133,7 +131,6 @@ class SplashLogoView @JvmOverloads constructor(
             }
         }
 
-        // 4. Marco + sonrisa al final
         val frameAnim = ValueAnimator.ofFloat(0f, 1f).apply {
             startDelay = 820L
             duration = 420L
@@ -164,19 +161,21 @@ class SplashLogoView @JvmOverloads constructor(
         val offsetX = (width - size) * 0.5f
         val offsetY = (height - size) * 0.5f
 
-        // Trazos finos y equilibrados (incluye boca y ++)
-        framePaint.strokeWidth = (0.95f * scale).coerceAtLeast(1f)
-        plusPaint.strokeWidth = (0.85f * scale).coerceAtLeast(1f)
-        mouthPaint.strokeWidth = (0.88f * scale).coerceAtLeast(1f)
+        ensureShaders(scale)
+
+        // Grosor compensado por la escala interna (0.94f) para mantenerlo fino
+        val innerScale = 0.94f
+        framePaint.strokeWidth = ((0.95f * scale) / innerScale).coerceAtLeast(1f)
+        plusPaint.strokeWidth = ((0.85f * scale) / innerScale).coerceAtLeast(1f)
+        mouthPaint.strokeWidth = ((0.88f * scale) / innerScale).coerceAtLeast(1f)
 
         canvas.save()
         canvas.translate(offsetX, offsetY)
         canvas.scale(scale, scale)
 
-        // Escalado más grande y centrado en 108x108
         canvas.save()
         canvas.translate(3.24f, 3.51f)
-        canvas.scale(0.94f, 0.94f)
+        canvas.scale(innerScale, innerScale)
 
         // 1. Ojos
         if (eyeOpenProgress > 0.001f) {
@@ -197,10 +196,9 @@ class SplashLogoView @JvmOverloads constructor(
                 pathPlus1.reset()
                 pathPlus1.moveTo(61.8f, 29.5f); pathPlus1.lineTo(66.4f, 29.5f)
                 pathPlus1.moveTo(64.1f, 27.2f); pathPlus1.lineTo(64.1f, 31.8f)
-                val prevAlpha = plusPaint.alpha
                 plusPaint.alpha = (plus1Progress.coerceIn(0f, 1f) * 255).toInt()
                 canvas.drawPath(pathPlus1, plusPaint)
-                plusPaint.alpha = prevAlpha
+                plusPaint.alpha = 255
             }
         }
 
@@ -210,10 +208,9 @@ class SplashLogoView @JvmOverloads constructor(
                 pathPlus2.reset()
                 pathPlus2.moveTo(68.8f, 29.5f); pathPlus2.lineTo(73.4f, 29.5f)
                 pathPlus2.moveTo(71.1f, 27.2f); pathPlus2.lineTo(71.1f, 31.8f)
-                val prevAlpha = plusPaint.alpha
                 plusPaint.alpha = (plus2Progress.coerceIn(0f, 1f) * 255).toInt()
                 canvas.drawPath(pathPlus2, plusPaint)
-                plusPaint.alpha = prevAlpha
+                plusPaint.alpha = 255
             }
         }
 
@@ -225,8 +222,6 @@ class SplashLogoView @JvmOverloads constructor(
             canvas.save()
             canvas.translate(0f, ty)
 
-            val prevFrameAlpha = framePaint.alpha
-            val prevMouthAlpha = mouthPaint.alpha
             val alphaInt = (eased * 255).toInt().coerceIn(0, 255)
             framePaint.alpha = alphaInt
             mouthPaint.alpha = alphaInt
@@ -261,8 +256,8 @@ class SplashLogoView @JvmOverloads constructor(
             pathMouth.lineTo(65.5f, 62f)
             canvas.drawPath(pathMouth, mouthPaint)
 
-            framePaint.alpha = prevFrameAlpha
-            mouthPaint.alpha = prevMouthAlpha
+            framePaint.alpha = 255
+            mouthPaint.alpha = 255
             canvas.restore()
         }
 
