@@ -28,6 +28,7 @@ class SplashLogoView @JvmOverloads constructor(
     private var plus1Progress = 0f
     private var plus2Progress = 0f
     private var frameProgress = 0f
+    private var mouthProgress = 0f
     private var animSet: AnimatorSet? = null
 
     private var lastShaderSize = -1f
@@ -66,7 +67,6 @@ class SplashLogoView @JvmOverloads constructor(
         if (lastShaderSize == viewScale) return
         lastShaderSize = viewScale
 
-        // Coordenadas en el espacio del grupo interno (0..108)
         val bodyShader = LinearGradient(
             0f, 28f,
             0f, 82f,
@@ -99,6 +99,7 @@ class SplashLogoView @JvmOverloads constructor(
         plus1Progress = 0f
         plus2Progress = 0f
         frameProgress = 0f
+        mouthProgress = 0f
         invalidate()
 
         val eyeAnim = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -133,10 +134,20 @@ class SplashLogoView @JvmOverloads constructor(
 
         val frameAnim = ValueAnimator.ofFloat(0f, 1f).apply {
             startDelay = 820L
-            duration = 420L
+            duration = 360L
             interpolator = AccelerateDecelerateInterpolator()
             addUpdateListener {
                 frameProgress = it.animatedValue as Float
+                invalidate()
+            }
+        }
+
+        val mouthAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            startDelay = 980L
+            duration = 340L
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener {
+                mouthProgress = it.animatedValue as Float
                 invalidate()
             }
             addListener(object : AnimatorListenerAdapter() {
@@ -147,7 +158,7 @@ class SplashLogoView @JvmOverloads constructor(
         }
 
         animSet = AnimatorSet().apply {
-            playTogether(eyeAnim, plus1Anim, plus2Anim, frameAnim)
+            playTogether(eyeAnim, plus1Anim, plus2Anim, frameAnim, mouthAnim)
             start()
         }
     }
@@ -163,7 +174,6 @@ class SplashLogoView @JvmOverloads constructor(
 
         ensureShaders(scale)
 
-        // Grosor compensado por la escala interna (0.94f) para mantenerlo fino
         val innerScale = 0.94f
         framePaint.strokeWidth = ((0.95f * scale) / innerScale).coerceAtLeast(1f)
         plusPaint.strokeWidth = ((0.85f * scale) / innerScale).coerceAtLeast(1f)
@@ -214,17 +224,14 @@ class SplashLogoView @JvmOverloads constructor(
             }
         }
 
-        // 4. Marco + sonrisa al final
+        // 4. Marco
         if (frameProgress > 0.001f) {
             val eased = 1f - (1f - frameProgress) * (1f - frameProgress) * (1f - frameProgress)
             val ty = -8f * (1f - eased)
 
             canvas.save()
             canvas.translate(0f, ty)
-
-            val alphaInt = (eased * 255).toInt().coerceIn(0, 255)
-            framePaint.alpha = alphaInt
-            mouthPaint.alpha = alphaInt
+            framePaint.alpha = (eased * 255).toInt().coerceIn(0, 255)
 
             pathFrame.reset()
             pathFrame.moveTo(58.5f, 31.5f)
@@ -244,6 +251,22 @@ class SplashLogoView @JvmOverloads constructor(
             pathFrame.arcTo(RectF(56.5f, 31.5f, 78.5f, 53.5f), 0f, -38f, false)
             canvas.drawPath(pathFrame, framePaint)
 
+            framePaint.alpha = 255
+            canvas.restore()
+        }
+
+        // 5. Boca (sonrisa): aparece a lo largo y se ajusta al ancho exacto
+        if (mouthProgress > 0.001f) {
+            val eased = 1f - (1f - mouthProgress) * (1f - mouthProgress) * (1f - mouthProgress)
+            val scaleX = 1.35f - 0.35f * eased
+            val scaleY = 0.72f + 0.28f * eased
+            val ty = 3.5f * (1f - eased)
+
+            canvas.save()
+            canvas.translate(0f, ty)
+            canvas.scale(scaleX, scaleY, 54f, 66.5f)
+            mouthPaint.alpha = (eased * 255).toInt().coerceIn(0, 255)
+
             pathMouth.reset()
             pathMouth.moveTo(42.5f, 62f)
             pathMouth.lineTo(42.5f, 63.3f)
@@ -256,7 +279,6 @@ class SplashLogoView @JvmOverloads constructor(
             pathMouth.lineTo(65.5f, 62f)
             canvas.drawPath(pathMouth, mouthPaint)
 
-            framePaint.alpha = 255
             mouthPaint.alpha = 255
             canvas.restore()
         }
