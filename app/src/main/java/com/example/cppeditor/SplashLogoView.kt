@@ -164,19 +164,19 @@ class SplashLogoView @JvmOverloads constructor(
         val offsetX = (width - size) * 0.5f
         val offsetY = (height - size) * 0.5f
 
-        // Grosor mínimo conservando nitidez en pantallas de alta densidad
-        framePaint.strokeWidth = (1.45f * scale).coerceAtLeast(1.5f)
-        plusPaint.strokeWidth = (1.25f * scale).coerceAtLeast(1.2f)
-        mouthPaint.strokeWidth = (1.35f * scale).coerceAtLeast(1.4f)
+        // Trazos finos y equilibrados (incluye boca y ++)
+        framePaint.strokeWidth = (0.95f * scale).coerceAtLeast(1f)
+        plusPaint.strokeWidth = (0.85f * scale).coerceAtLeast(1f)
+        mouthPaint.strokeWidth = (0.88f * scale).coerceAtLeast(1f)
 
         canvas.save()
         canvas.translate(offsetX, offsetY)
         canvas.scale(scale, scale)
 
-        // Escalado y centrado coincidente con el icono
+        // Escalado más grande y centrado en 108x108
         canvas.save()
-        canvas.translate(11.88f, 12.39f)
-        canvas.scale(0.78f, 0.78f)
+        canvas.translate(3.24f, 3.51f)
+        canvas.scale(0.94f, 0.94f)
 
         // 1. Ojos
         if (eyeOpenProgress > 0.001f) {
