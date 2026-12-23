@@ -25,7 +25,8 @@ class TreeExplorerController(
     private val context: Context,
     private val recyclerView: RecyclerView,
     private val onFolderSelected: (uri: Uri, docId: String) -> Unit,
-    private val onFileClicked: (uri: Uri, displayName: String, docId: String) -> Unit
+    private val onFileClicked: (uri: Uri, displayName: String, docId: String) -> Unit,
+    private val onEntryLongClick: (entry: Entry, isRoot: Boolean, parentDocId: String?) -> Unit
 ) {
 
     data class Entry(
@@ -55,6 +56,7 @@ class TreeExplorerController(
     private val loadingIds = HashSet<String>()
     private val childrenCache = ConcurrentHashMap<String, List<Entry>>()
     private val rootEntryCache = ConcurrentHashMap<String, Entry>()
+    private val parentMap = ConcurrentHashMap<String, String>()
 
     private val rows = ArrayList<FlatRow>()
     private val adapter = FlatAdapter()
@@ -66,6 +68,8 @@ class TreeExplorerController(
         recyclerView.adapter = adapter
     }
 
+    fun rootDocumentId(): String? = rootDocId
+
     fun setRootTree(uri: Uri?, activeUri: Uri? = null) {
         generation.incrementAndGet()
         treeUri = uri
@@ -74,6 +78,7 @@ class TreeExplorerController(
         loadingIds.clear()
         childrenCache.clear()
         rootEntryCache.clear()
+        parentMap.clear()
 
         if (uri == null) {
             rootDocId = null
@@ -102,6 +107,7 @@ class TreeExplorerController(
         if (docId == null) {
             childrenCache.clear()
             rootEntryCache.clear()
+            parentMap.clear()
             val rootId = rootDocId ?: return
             rebuildRows()
             ensureRootLoaded(uri, rootId)
@@ -122,6 +128,15 @@ class TreeExplorerController(
     fun expandAndInvalidate(parentDocId: String) {
         expandedIds.add(parentDocId)
         invalidate(parentDocId, reloadIfExpanded = true)
+    }
+
+    fun evictAfterDelete(docId: String, parentDocId: String?) {
+        expandedIds.remove(docId)
+        loadingIds.remove(docId)
+        childrenCache.remove(docId)
+        parentMap.remove(docId)
+        val targetParent = parentDocId ?: rootDocId ?: return
+        invalidate(targetParent, reloadIfExpanded = true)
     }
 
     fun release() {
@@ -161,6 +176,7 @@ class TreeExplorerController(
             recyclerView.post {
                 loadingIds.remove(docId)
                 if (gen != generation.get() || treeUri != uri) return@post
+                loaded.forEach { child -> parentMap[child.docId] = docId }
                 childrenCache[docId] = loaded
                 rebuildRows()
             }
@@ -329,7 +345,6 @@ class TreeExplorerController(
                 if (isSelected) R.drawable.bg_explorer_item_selected else 0
             )
 
-            // Guías verticales por nivel de profundidad
             val baseStartDp = 8
             val stepDp = 14
             val chevronSizeDp = 14
@@ -403,6 +418,12 @@ class TreeExplorerController(
                     notifyDataSetChanged()
                     onFileClicked(entry.uri, entry.name, entry.docId)
                 }
+            }
+
+            holder.itemView.setOnLongClickListener {
+                val parentId = if (item.isRoot) null else parentMap[entry.docId] ?: rootDocId
+                onEntryLongClick(entry, item.isRoot, parentId)
+                true
             }
         }
     }
