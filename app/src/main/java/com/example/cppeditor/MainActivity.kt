@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var explorerContainer: LinearLayout
     private lateinit var explorerRecycler: RecyclerView
     private lateinit var treeExplorer: TreeExplorerController
+    private lateinit var termuxBridge: TermuxBridge
     private lateinit var btnExplorerSettings: ImageButton
     private lateinit var btnCloseFolder: Button
     private lateinit var btnNewFile: ImageButton
@@ -171,6 +172,15 @@ class MainActivity : AppCompatActivity() {
             },
             onEntryLongClick = { entry, isRoot, parentDocId ->
                 showEntryContextMenu(entry, isRoot, parentDocId)
+            }
+        )
+
+        termuxBridge = TermuxBridge(
+            context = this,
+            onLog = { line -> appendConsole(line) },
+            onBusyChanged = { busy ->
+                isCompiling = busy
+                btnCompile.alpha = if (busy) 0.55f else 1f
             }
         )
 
@@ -313,7 +323,6 @@ class MainActivity : AppCompatActivity() {
             openFolderLauncher.launch(currentTreeUri)
         }
 
-        // Botones superiores: siempre en la carpeta raíz
         btnNewFile.setOnClickListener {
             if (currentTreeUri == null && currentRootDir == null) {
                 Toast.makeText(this, "Abre una carpeta primero", Toast.LENGTH_SHORT).show()
@@ -1105,55 +1114,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun compileActiveProject() {
-        if (isCompiling) return
+        if (isCompiling || termuxBridge.isBusy()) return
         saveActiveTab()
 
         val activeTab = openTabs.getOrNull(activeTabIndex)
         val baseDir = currentRootDir ?: File(filesDir, "workspace")
         val targetFile = activeTab?.localFile ?: File(baseDir, activeTab?.title ?: "main.cpp")
-        val parentDir = targetFile.parentFile
-        val parentPath = parentDir?.absolutePath ?: baseDir.absolutePath
-        val folderName = parentDir?.name ?: "workspace"
-        val cmd = "cd \"$parentPath\" && g++ -std=c++17 -Wall -Wextra \"${targetFile.name}\" -o app_out && ./app_out"
+        val parentDir = targetFile.parentFile ?: baseDir
+        val parentPath = parentDir.absolutePath
+        val folderName = parentDir.name.ifBlank { "workspace" }
+        val safeFile = targetFile.name.replace("'", "'\\''")
+        val cmd = "g++ -std=c++17 -Wall -Wextra '$safeFile' -o app_out && ./app_out"
 
         tvConsoleTabTitle.text = "termux: ~/$folderName $"
         lastConsoleCommand = cmd
-        isCompiling = true
-        appendConsole("$ $cmd\n")
-        runTermuxCommand(cmd)
+        appendConsole("$ cd '$parentPath' && $cmd\n")
+        termuxBridge.runCommand(cmd, workDir = parentPath)
         drawerLayout.openDrawer(GravityCompat.END)
     }
 
-    private fun runTermuxCommand(command: String) {
-        if (!isTermuxInstalled()) {
-            appendConsole("Termux no está instalado.\n")
-            isCompiling = false
-            return
-        }
-        val intent = Intent().apply {
-            setClassName("com.termux", "com.termux.app.RunCommandService")
-            action = "com.termux.RUN_COMMAND"
-            putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/sh")
-            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", command))
-            putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
-        }
-        runCatching {
-            startService(intent)
-            appendConsole("[INFO] Enviado a Termux...\n")
-        }.onFailure {
-            appendConsole("error: No se pudo iniciar RunCommandService: ${it.message}\n")
-        }
-        mainHandler.postDelayed({ isCompiling = false }, 1200L)
-    }
-
-    private fun isTermuxInstalled(): Boolean {
-        return listOf("com.termux", "com.termux.x11").any { pkg ->
-            runCatching {
-                packageManager.getPackageInfo(pkg, 0)
-                true
-            }.getOrDefault(false)
-        }
-    }
+    private fun isTermuxInstalled(): Boolean = termuxBridge.isInstalled()
 
     private fun refreshTermuxStatus() {
         val installed = isTermuxInstalled()
@@ -1235,6 +1215,7 @@ class MainActivity : AppCompatActivity() {
         termuxPollRunnable?.let { mainHandler.removeCallbacks(it) }
         statusClearRunnable?.let { mainHandler.removeCallbacks(it) }
         mainHandler.removeCallbacksAndMessages(null)
+        termuxBridge.release()
         treeExplorer.release()
         editorView.cleanup()
         super.onDestroy()
