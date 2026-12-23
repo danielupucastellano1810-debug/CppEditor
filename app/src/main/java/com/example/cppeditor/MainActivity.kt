@@ -85,7 +85,6 @@ class MainActivity : AppCompatActivity() {
     private var currentTreeUri: Uri? = null
     private var currentRootDir: File? = null
     private var activeFilePath: String? = null
-    private var selectedTreeDocId: String? = null
     private val expandedDirs = HashSet<String>()
 
     private var currentLine = 1
@@ -111,7 +110,6 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: SecurityException) {
                 }
                 currentTreeUri = uri
-                selectedTreeDocId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
                 currentRootDir = null
                 activeFilePath = null
                 saveTreeUriPref(uri)
@@ -166,10 +164,13 @@ class MainActivity : AppCompatActivity() {
         treeExplorer = TreeExplorerController(
             context = this,
             recyclerView = explorerRecycler,
-            onFolderSelected = { _, docId -> selectedTreeDocId = docId },
+            onFolderSelected = { _, _ -> Unit },
             onFileClicked = { uri, displayName, _ ->
                 openTreeFileByUri(uri, displayName)
                 drawerLayout.closeDrawer(GravityCompat.START)
+            },
+            onEntryLongClick = { entry, isRoot, parentDocId ->
+                showEntryContextMenu(entry, isRoot, parentDocId)
             }
         )
 
@@ -182,9 +183,7 @@ class MainActivity : AppCompatActivity() {
 
         currentTreeUri = getSavedTreeUriPref()
         val savedRoot = getSavedRootDirPref()
-        if (currentTreeUri != null) {
-            selectedTreeDocId = runCatching { DocumentsContract.getTreeDocumentId(currentTreeUri!!) }.getOrNull()
-        } else if (savedRoot != null && savedRoot.exists() && savedRoot.isDirectory) {
+        if (currentTreeUri == null && savedRoot != null && savedRoot.exists() && savedRoot.isDirectory) {
             currentRootDir = savedRoot
             expandedDirs.add(savedRoot.absolutePath)
         }
@@ -307,19 +306,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnNewTabFile.setOnClickListener {
-            showCreateFileDialog()
+            showCreateFileDialog(targetDocId = null)
         }
 
         findViewById<Button>(R.id.btnOpen).setOnClickListener {
             openFolderLauncher.launch(currentTreeUri)
         }
 
+        // Botones superiores: siempre en la carpeta raíz
         btnNewFile.setOnClickListener {
             if (currentTreeUri == null && currentRootDir == null) {
                 Toast.makeText(this, "Abre una carpeta primero", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            showCreateFileDialog()
+            showCreateFileDialog(targetDocId = null)
         }
 
         btnNewFolder.setOnClickListener {
@@ -327,7 +327,7 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Abre una carpeta primero", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            showCreateFolderDialog()
+            showCreateFolderDialog(targetDocId = null)
         }
 
         btnExplorerSettings.setOnClickListener {
@@ -339,7 +339,6 @@ class MainActivity : AppCompatActivity() {
 
         btnCloseFolder.setOnClickListener {
             currentTreeUri = null
-            selectedTreeDocId = null
             currentRootDir = null
             expandedDirs.clear()
             saveTreeUriPref(null)
@@ -509,6 +508,28 @@ class MainActivity : AppCompatActivity() {
         switchToTab(nextIndex)
     }
 
+    private fun closeTabsMatchingUriPrefix(uriStr: String) {
+        val indicesToRemove = openTabs.mapIndexedNotNull { idx, tab ->
+            val tUri = tab.uri?.toString() ?: return@mapIndexedNotNull null
+            if (tUri == uriStr || tUri.startsWith("$uriStr/")) idx else null
+        }.sortedDescending()
+
+        if (indicesToRemove.isEmpty()) return
+
+        for (idx in indicesToRemove) {
+            openTabs.removeAt(idx)
+        }
+
+        if (openTabs.isEmpty()) {
+            activeTabIndex = -1
+            openVirtualTab("main.cpp", "")
+            return
+        }
+        val nextIndex = activeTabIndex.coerceIn(0, openTabs.lastIndex)
+        activeTabIndex = -1
+        switchToTab(nextIndex)
+    }
+
     private fun refreshTabs() {
         tabContainer.removeAllViews()
         val density = resources.displayMetrics.density
@@ -643,12 +664,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun resolveTargetTreeParentDocId(treeUri: Uri): String? {
-        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return null
-        return selectedTreeDocId ?: rootDocId
+    private fun showEntryContextMenu(
+        entry: TreeExplorerController.Entry,
+        isRoot: Boolean,
+        parentDocId: String?
+    ) {
+        val options = when {
+            entry.isDirectory && isRoot -> arrayOf("Nuevo archivo", "Nueva carpeta")
+            entry.isDirectory -> arrayOf("Nuevo archivo", "Nueva carpeta", "Renombrar", "Borrar")
+            else -> arrayOf("Renombrar", "Borrar")
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(entry.name)
+            .setItems(options) { _, which ->
+                when (options[which]) {
+                    "Nuevo archivo" -> showCreateFileDialog(targetDocId = entry.docId)
+                    "Nueva carpeta" -> showCreateFolderDialog(targetDocId = entry.docId)
+                    "Renombrar" -> showRenameEntryDialog(entry, parentDocId)
+                    "Borrar" -> confirmDeleteEntry(entry, isRoot, parentDocId)
+                }
+            }
+            .show()
     }
 
-    private fun showCreateFileDialog() {
+    private fun showCreateFileDialog(targetDocId: String?) {
         val input = EditText(this).apply {
             hint = "nuevo.cpp"
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
@@ -664,7 +704,10 @@ class MainActivity : AppCompatActivity() {
 
                 val treeUri = currentTreeUri
                 if (treeUri != null) {
-                    val parentDocId = resolveTargetTreeParentDocId(treeUri) ?: return@setPositiveButton
+                    val parentDocId = targetDocId
+                        ?: treeExplorer.rootDocumentId()
+                        ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+                        ?: return@setPositiveButton
                     val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
                     val createdUri = runCatching {
                         DocumentsContract.createDocument(contentResolver, parentUri, "text/plain", fileName)
@@ -697,7 +740,7 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showCreateFolderDialog() {
+    private fun showCreateFolderDialog(targetDocId: String?) {
         val input = EditText(this).apply {
             hint = "src"
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
@@ -712,7 +755,10 @@ class MainActivity : AppCompatActivity() {
 
                 val treeUri = currentTreeUri
                 if (treeUri != null) {
-                    val parentDocId = resolveTargetTreeParentDocId(treeUri) ?: return@setPositiveButton
+                    val parentDocId = targetDocId
+                        ?: treeExplorer.rootDocumentId()
+                        ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+                        ?: return@setPositiveButton
                     val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
                     val createdDirUri = runCatching {
                         DocumentsContract.createDocument(
@@ -724,7 +770,6 @@ class MainActivity : AppCompatActivity() {
                     }.getOrNull()
 
                     if (createdDirUri != null) {
-                        selectedTreeDocId = runCatching { DocumentsContract.getDocumentId(createdDirUri) }.getOrNull()
                         treeExplorer.expandAndInvalidate(parentDocId)
                     } else {
                         Toast.makeText(this, "No se pudo crear la carpeta", Toast.LENGTH_SHORT).show()
@@ -737,6 +782,78 @@ class MainActivity : AppCompatActivity() {
                 expandedDirs.add(root.absolutePath)
                 expandedDirs.add(newDir.absolutePath)
                 refreshExplorer()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun showRenameEntryDialog(
+        entry: TreeExplorerController.Entry,
+        parentDocId: String?
+    ) {
+        val input = EditText(this).apply {
+            setText(entry.name)
+            setSelection(entry.name.length)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Renombrar")
+            .setView(input)
+            .setPositiveButton("Renombrar") { _, _ ->
+                val newName = input.text?.toString()?.trim().orEmpty()
+                if (newName.isEmpty() || newName == entry.name) return@setPositiveButton
+
+                val renamedUri = runCatching {
+                    DocumentsContract.renameDocument(contentResolver, entry.uri, newName)
+                }.getOrNull()
+
+                if (renamedUri != null) {
+                    val oldKey = "tree:${entry.uri}"
+                    val tabIdx = openTabs.indexOfFirst { it.key == oldKey }
+                    if (tabIdx != -1) {
+                        val tab = openTabs[tabIdx]
+                        openTabs[tabIdx] = tab.copy(
+                            key = "tree:$renamedUri",
+                            title = newName,
+                            uri = renamedUri
+                        )
+                        if (tabIdx == activeTabIndex) {
+                            tvActiveFile.text = newName
+                        }
+                        refreshTabs()
+                    }
+                    treeExplorer.invalidate(parentDocId ?: treeExplorer.rootDocumentId(), reloadIfExpanded = true)
+                    Toast.makeText(this, "Renombrado a $newName", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "No se pudo renombrar", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun confirmDeleteEntry(
+        entry: TreeExplorerController.Entry,
+        isRoot: Boolean,
+        parentDocId: String?
+    ) {
+        if (isRoot) return
+        val kind = if (entry.isDirectory) "la carpeta" else "el archivo"
+        AlertDialog.Builder(this)
+            .setTitle("Borrar")
+            .setMessage("¿Borrar $kind \"${entry.name}\"?")
+            .setPositiveButton("Borrar") { _, _ ->
+                val deleted = runCatching {
+                    DocumentsContract.deleteDocument(contentResolver, entry.uri)
+                }.getOrDefault(false)
+
+                if (deleted) {
+                    closeTabsMatchingUriPrefix(entry.uri.toString())
+                    treeExplorer.evictAfterDelete(entry.docId, parentDocId)
+                    Toast.makeText(this, "Borrado: ${entry.name}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "No se pudo borrar", Toast.LENGTH_SHORT).show()
+                }
             }
             .setNegativeButton("Cancelar", null)
             .show()
