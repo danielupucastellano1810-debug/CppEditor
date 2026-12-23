@@ -30,11 +30,6 @@ class SplashLogoView @JvmOverloads constructor(
     private var frameProgress = 0f
     private var animSet: AnimatorSet? = null
 
-    private val bgBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1B2430")
-        style = Paint.Style.FILL
-    }
-
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.BUTT
@@ -169,25 +164,13 @@ class SplashLogoView @JvmOverloads constructor(
         val offsetX = (width - size) * 0.5f
         val offsetY = (height - size) * 0.5f
 
-        framePaint.strokeWidth = 3.2f * scale
-        plusPaint.strokeWidth = 2.5f * scale
-        mouthPaint.strokeWidth = 2.7f * scale
+        // Grosor mínimo conservando nitidez en pantallas de alta densidad
+        framePaint.strokeWidth = (1.45f * scale).coerceAtLeast(1.5f)
+        plusPaint.strokeWidth = (1.25f * scale).coerceAtLeast(1.2f)
+        mouthPaint.strokeWidth = (1.35f * scale).coerceAtLeast(1.4f)
 
         canvas.save()
         canvas.translate(offsetX, offsetY)
-
-        // Badge oscuro redondeado del icono
-        val badgeRadius = 26f * scale
-        canvas.drawRoundRect(
-            6f * scale,
-            6f * scale,
-            102f * scale,
-            102f * scale,
-            badgeRadius,
-            badgeRadius,
-            bgBadgePaint
-        )
-
         canvas.scale(scale, scale)
 
         // Escalado y centrado coincidente con el icono
