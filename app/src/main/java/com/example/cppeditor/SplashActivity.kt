@@ -39,7 +39,7 @@ class SplashActivity : AppCompatActivity() {
         tvStudioCredit.translationY = 6f * density
 
         // Tope de seguridad por si la carga en segundo plano tarda más de lo esperado
-        handler.postDelayed(fallbackOpenRunnable, 3500L)
+        handler.postDelayed(fallbackOpenRunnable, 4500L)
 
         // Precalienta recursos en segundo plano mientras corre la animación
         Thread {
@@ -71,10 +71,11 @@ class SplashActivity : AppCompatActivity() {
                 .setInterpolator(DecelerateInterpolator())
                 .start()
 
+            // Espera 1 segundo completo con la escena final antes de pasar al editor
             handler.postDelayed({
                 animationFinished = true
                 tryOpenEditor()
-            }, 420L)
+            }, 1000L)
         }
     }
 
