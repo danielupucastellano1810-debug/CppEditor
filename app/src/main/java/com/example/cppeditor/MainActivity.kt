@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.text.Editable
 import android.text.SpannableString
 import android.text.Spanned
@@ -34,7 +35,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.GravityCompat
-import androidx.documentfile.provider.DocumentFile
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -70,6 +70,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var emptyFolderState: LinearLayout
     private lateinit var explorerScroll: ScrollView
     private lateinit var explorerContainer: LinearLayout
+    private lateinit var explorerRecycler: RecyclerView
+    private lateinit var treeExplorer: TreeExplorerController
     private lateinit var btnExplorerSettings: ImageButton
     private lateinit var btnCloseFolder: Button
     private lateinit var btnNewFile: ImageButton
@@ -83,10 +85,8 @@ class MainActivity : AppCompatActivity() {
     private var currentTreeUri: Uri? = null
     private var currentRootDir: File? = null
     private var activeFilePath: String? = null
-    private var activeTreeUriKey: String? = null
-    private var selectedTreeFolderUri: Uri? = null
+    private var selectedTreeDocId: String? = null
     private val expandedDirs = HashSet<String>()
-    private val expandedTreeUris = HashSet<String>()
 
     private var currentLine = 1
     private var currentCol = 1
@@ -111,15 +111,18 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: SecurityException) {
                 }
                 currentTreeUri = uri
-                selectedTreeFolderUri = uri
+                selectedTreeDocId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
                 currentRootDir = null
                 activeFilePath = null
                 saveTreeUriPref(uri)
                 saveRootDirPref(null)
 
-                expandedTreeUris.clear()
-                expandedTreeUris.add(uri.toString())
-                refreshExplorer()
+                emptyFolderState.visibility = View.GONE
+                explorerScroll.visibility = View.GONE
+                explorerRecycler.visibility = View.VISIBLE
+                btnNewFile.alpha = 1f
+                btnNewFolder.alpha = 1f
+                treeExplorer.setRootTree(uri, openTabs.getOrNull(activeTabIndex)?.uri)
             }
         }
 
@@ -151,6 +154,25 @@ class MainActivity : AppCompatActivity() {
         btnCompile = findViewById(R.id.btnCompile)
         btnNewTabFile = findViewById(R.id.btnNewTabFile)
 
+        explorerRecycler = RecyclerView(this).apply {
+            layoutParams = explorerScroll.layoutParams
+            visibility = View.GONE
+        }
+        (explorerScroll.parent as? ViewGroup)?.let { parent ->
+            val idx = parent.indexOfChild(explorerScroll)
+            if (idx >= 0) parent.addView(explorerRecycler, idx + 1)
+        }
+
+        treeExplorer = TreeExplorerController(
+            context = this,
+            recyclerView = explorerRecycler,
+            onFolderSelected = { _, docId -> selectedTreeDocId = docId },
+            onFileClicked = { uri, displayName, _ ->
+                openTreeFileByUri(uri, displayName)
+                drawerLayout.closeDrawer(GravityCompat.START)
+            }
+        )
+
         tvFontSize.text = String.format(Locale.US, "%.1fsp", editorView.getFontSizeSp())
 
         setupQuickBar()
@@ -161,8 +183,7 @@ class MainActivity : AppCompatActivity() {
         currentTreeUri = getSavedTreeUriPref()
         val savedRoot = getSavedRootDirPref()
         if (currentTreeUri != null) {
-            selectedTreeFolderUri = currentTreeUri
-            expandedTreeUris.add(currentTreeUri.toString())
+            selectedTreeDocId = runCatching { DocumentsContract.getTreeDocumentId(currentTreeUri!!) }.getOrNull()
         } else if (savedRoot != null && savedRoot.exists() && savedRoot.isDirectory) {
             currentRootDir = savedRoot
             expandedDirs.add(savedRoot.absolutePath)
@@ -310,18 +331,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnExplorerSettings.setOnClickListener {
-            // Sin acción por ahora
+            if (currentTreeUri != null) {
+                treeExplorer.invalidate(docId = null, reloadIfExpanded = true)
+                Toast.makeText(this, "Explorador actualizado", Toast.LENGTH_SHORT).show()
+            }
         }
 
         btnCloseFolder.setOnClickListener {
             currentTreeUri = null
-            selectedTreeFolderUri = null
-            activeTreeUriKey = null
+            selectedTreeDocId = null
             currentRootDir = null
             expandedDirs.clear()
-            expandedTreeUris.clear()
             saveTreeUriPref(null)
             saveRootDirPref(null)
+            treeExplorer.setRootTree(null)
             refreshExplorer()
         }
 
@@ -401,29 +424,27 @@ class MainActivity : AppCompatActivity() {
         switchToTab(openTabs.lastIndex)
     }
 
-    private fun openTreeFileTab(doc: DocumentFile) {
-        val key = "tree:${doc.uri}"
+    private fun openTreeFileByUri(uri: Uri, displayName: String) {
+        val key = "tree:$uri"
         val existingIdx = openTabs.indexOfFirst { it.key == key }
         if (existingIdx != -1) {
-            activeTreeUriKey = doc.uri.toString()
             switchToTab(existingIdx)
             return
         }
         val content = runCatching {
-            contentResolver.openInputStream(doc.uri)?.bufferedReader()?.use { it.readText() } ?: ""
+            contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
         }.getOrDefault("")
 
         val tab = OpenTab(
             key = key,
-            title = doc.name ?: "archivo.cpp",
-            uri = doc.uri,
+            title = displayName,
+            uri = uri,
             localFile = null,
             content = content,
             modified = false,
             cursorPos = 0
         )
         openTabs.add(tab)
-        activeTreeUriKey = doc.uri.toString()
         switchToTab(openTabs.lastIndex)
     }
 
@@ -446,13 +467,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         activeFilePath = tab.localFile?.absolutePath
-        activeTreeUriKey = tab.uri?.toString()
         tvActiveFile.text = tab.title
         ivActiveFileIcon.setImageResource(R.drawable.ic_cpp)
         tvModifiedIndicator.visibility = if (tab.modified) View.VISIBLE else View.INVISIBLE
 
         refreshTabs()
-        if (currentTreeUri != null || currentRootDir != null) {
+        if (currentTreeUri != null) {
+            treeExplorer.setActiveFileUri(tab.uri)
+        } else if (currentRootDir != null) {
             refreshExplorer()
         }
         runLocalDiagnostics()
@@ -583,7 +605,6 @@ class MainActivity : AppCompatActivity() {
         val content = editorView.text?.toString() ?: ""
         tab.content = content
 
-        // 1. Si es un archivo abierto desde SAF (DocumentFile)
         val tabUri = tab.uri
         if (tabUri != null) {
             runCatching {
@@ -600,7 +621,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        // 2. Si es un archivo local (File) o virtual
         val target = tab.localFile ?: run {
             val dir = (currentRootDir ?: File(filesDir, "workspace")).apply { mkdirs() }
             File(dir, tab.title)
@@ -623,11 +643,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun resolveActiveTreeFolder(): DocumentFile? {
-        val treeUri = currentTreeUri ?: return null
-        val targetUri = selectedTreeFolderUri ?: treeUri
-        return DocumentFile.fromTreeUri(this, targetUri)?.takeIf { it.exists() && it.isDirectory }
-            ?: DocumentFile.fromTreeUri(this, treeUri)?.takeIf { it.exists() && it.isDirectory }
+    private fun resolveTargetTreeParentDocId(treeUri: Uri): String? {
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return null
+        return selectedTreeDocId ?: rootDocId
     }
 
     private fun showCreateFileDialog() {
@@ -644,20 +662,23 @@ class MainActivity : AppCompatActivity() {
                 if (rawName.isEmpty()) return@setPositiveButton
                 val fileName = if (rawName.contains('.')) rawName else "$rawName.cpp"
 
-                val treeFolder = resolveActiveTreeFolder()
-                if (treeFolder != null) {
-                    val created = treeFolder.findFile(fileName)
-                        ?: treeFolder.createFile("text/plain", fileName)
-                    if (created != null) {
+                val treeUri = currentTreeUri
+                if (treeUri != null) {
+                    val parentDocId = resolveTargetTreeParentDocId(treeUri) ?: return@setPositiveButton
+                    val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+                    val createdUri = runCatching {
+                        DocumentsContract.createDocument(contentResolver, parentUri, "text/plain", fileName)
+                    }.getOrNull()
+
+                    if (createdUri != null) {
                         val initial = "#include <iostream>\n\n"
                         runCatching {
-                            contentResolver.openOutputStream(created.uri, "wt")?.bufferedWriter()?.use {
+                            contentResolver.openOutputStream(createdUri, "wt")?.bufferedWriter()?.use {
                                 it.write(initial)
                             }
                         }
-                        expandedTreeUris.add(treeFolder.uri.toString())
-                        openTreeFileTab(created)
-                        refreshExplorer()
+                        treeExplorer.expandAndInvalidate(parentDocId)
+                        openTreeFileByUri(createdUri, fileName)
                     } else {
                         Toast.makeText(this, "No se pudo crear el archivo", Toast.LENGTH_SHORT).show()
                     }
@@ -689,14 +710,22 @@ class MainActivity : AppCompatActivity() {
                 val name = input.text?.toString()?.trim().orEmpty()
                 if (name.isEmpty()) return@setPositiveButton
 
-                val treeFolder = resolveActiveTreeFolder()
-                if (treeFolder != null) {
-                    val newDocDir = treeFolder.findFile(name) ?: treeFolder.createDirectory(name)
-                    if (newDocDir != null) {
-                        expandedTreeUris.add(treeFolder.uri.toString())
-                        expandedTreeUris.add(newDocDir.uri.toString())
-                        selectedTreeFolderUri = newDocDir.uri
-                        refreshExplorer()
+                val treeUri = currentTreeUri
+                if (treeUri != null) {
+                    val parentDocId = resolveTargetTreeParentDocId(treeUri) ?: return@setPositiveButton
+                    val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+                    val createdDirUri = runCatching {
+                        DocumentsContract.createDocument(
+                            contentResolver,
+                            parentUri,
+                            DocumentsContract.Document.MIME_TYPE_DIR,
+                            name
+                        )
+                    }.getOrNull()
+
+                    if (createdDirUri != null) {
+                        selectedTreeDocId = runCatching { DocumentsContract.getDocumentId(createdDirUri) }.getOrNull()
+                        treeExplorer.expandAndInvalidate(parentDocId)
                     } else {
                         Toast.makeText(this, "No se pudo crear la carpeta", Toast.LENGTH_SHORT).show()
                     }
@@ -718,16 +747,16 @@ class MainActivity : AppCompatActivity() {
 
         val treeUri = currentTreeUri
         if (treeUri != null) {
-            val rootDoc = DocumentFile.fromTreeUri(this, treeUri)
-            if (rootDoc != null && rootDoc.exists() && rootDoc.isDirectory) {
-                emptyFolderState.visibility = View.GONE
-                explorerScroll.visibility = View.VISIBLE
-                btnNewFile.alpha = 1f
-                btnNewFolder.alpha = 1f
-                addExplorerDocNode(rootDoc, depth = 0, isRoot = true)
-                return
-            }
+            emptyFolderState.visibility = View.GONE
+            explorerScroll.visibility = View.GONE
+            explorerRecycler.visibility = View.VISIBLE
+            btnNewFile.alpha = 1f
+            btnNewFolder.alpha = 1f
+            treeExplorer.setRootTree(treeUri, openTabs.getOrNull(activeTabIndex)?.uri)
+            return
         }
+
+        explorerRecycler.visibility = View.GONE
 
         val root = currentRootDir
         if (root == null || !root.exists() || !root.isDirectory) {
@@ -745,153 +774,6 @@ class MainActivity : AppCompatActivity() {
         saveRootDirPref(root.absolutePath)
 
         addExplorerNode(root, depth = 0, isRoot = true)
-    }
-
-    private fun addExplorerDocNode(doc: DocumentFile, depth: Int, isRoot: Boolean) {
-        val density = resources.displayMetrics.density
-        val isDir = doc.isDirectory
-        val key = doc.uri.toString()
-        val isExpanded = isDir && expandedTreeUris.contains(key)
-        val isSelected = !isDir && key == activeTreeUriKey
-        val displayName = doc.name ?: "workspace"
-
-        val baseStartDp = 8
-        val stepDp = 14
-        val chevronSizeDp = 14
-        val rowHeightPx = (34 * density).toInt()
-
-        val rowFrame = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                rowHeightPx
-            )
-            if (isSelected) {
-                setBackgroundResource(R.drawable.bg_explorer_item_selected)
-            } else {
-                setBackgroundResource(0)
-            }
-        }
-
-        val guideColor = ContextCompat.getColor(this, R.color.tree_guide)
-        val guideWidthPx = (1 * density).toInt().coerceAtLeast(1)
-        for (i in 0 until depth) {
-            val guideX = ((baseStartDp + i * stepDp + chevronSizeDp / 2) * density).toInt()
-            val guideLine = View(this).apply {
-                setBackgroundColor(guideColor)
-                layoutParams = FrameLayout.LayoutParams(
-                    guideWidthPx,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                ).apply {
-                    marginStart = guideX
-                }
-            }
-            rowFrame.addView(guideLine)
-        }
-
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(
-                ((baseStartDp + depth * stepDp) * density).toInt(),
-                0,
-                (10 * density).toInt(),
-                0
-            )
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        }
-
-        val chevron = ImageView(this).apply {
-            if (isDir) {
-                setImageResource(
-                    if (isExpanded) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right
-                )
-                visibility = View.VISIBLE
-            } else {
-                visibility = View.INVISIBLE
-            }
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            layoutParams = LinearLayout.LayoutParams(
-                (chevronSizeDp * density).toInt(),
-                (chevronSizeDp * density).toInt()
-            )
-        }
-
-        val icon = ImageView(this).apply {
-            setImageResource(
-                when {
-                    !isDir -> R.drawable.ic_cpp
-                    isExpanded -> R.drawable.ic_folder_open
-                    else -> R.drawable.ic_folder
-                }
-            )
-            val sizeDp = if (isDir) 17 else 15
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                (sizeDp * density).toInt(),
-                (sizeDp * density).toInt()
-            ).apply {
-                marginStart = (3 * density).toInt()
-            }
-        }
-
-        val label = TextView(this).apply {
-            text = if (isRoot) "${displayName.uppercase(Locale.getDefault())} [C++]" else displayName
-            textSize = 12.5f
-            maxLines = 1
-            setSingleLine(true)
-            ellipsize = TextUtils.TruncateAt.END
-            setTypeface(
-                typeface,
-                if (isRoot || isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
-            )
-            setTextColor(
-                ContextCompat.getColor(
-                    this@MainActivity,
-                    if (isSelected || isRoot) R.color.text_primary else R.color.text_secondary
-                )
-            )
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = (8 * density).toInt()
-            }
-        }
-
-        row.addView(chevron)
-        row.addView(icon)
-        row.addView(label)
-        rowFrame.addView(row)
-
-        rowFrame.setOnClickListener {
-            if (isDir) {
-                selectedTreeFolderUri = doc.uri
-                if (expandedTreeUris.contains(key)) {
-                    expandedTreeUris.remove(key)
-                } else {
-                    expandedTreeUris.add(key)
-                }
-                refreshExplorer()
-            } else {
-                activeTreeUriKey = key
-                openTreeFileTab(doc)
-                drawerLayout.closeDrawer(GravityCompat.START)
-            }
-        }
-
-        explorerContainer.addView(rowFrame)
-
-        if (isDir && isExpanded) {
-            val children = doc.listFiles()
-                .filter { it.name != null }
-                .sortedWith(
-                    compareBy<DocumentFile> { !it.isDirectory }
-                        .thenBy { it.name!!.lowercase(Locale.getDefault()) }
-                )
-            children.forEach { child ->
-                addExplorerDocNode(child, depth = depth + 1, isRoot = false)
-            }
-        }
     }
 
     private fun addExplorerNode(file: File, depth: Int, isRoot: Boolean) {
@@ -983,7 +865,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val label = TextView(this).apply {
-            text = if (isRoot) "${file.name.uppercase(Locale.getDefault())} [C++]" else file.name
+            text = if (isRoot) file.name.uppercase(Locale.getDefault()) else file.name
             textSize = 12.5f
             maxLines = 1
             setSingleLine(true)
@@ -1236,6 +1118,7 @@ class MainActivity : AppCompatActivity() {
         termuxPollRunnable?.let { mainHandler.removeCallbacks(it) }
         statusClearRunnable?.let { mainHandler.removeCallbacks(it) }
         mainHandler.removeCallbacksAndMessages(null)
+        treeExplorer.release()
         editorView.cleanup()
         super.onDestroy()
     }
