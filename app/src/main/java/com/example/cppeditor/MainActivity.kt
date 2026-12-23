@@ -4,12 +4,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.provider.Settings
 import android.text.Editable
 import android.text.SpannableString
 import android.text.Spanned
@@ -43,6 +45,11 @@ import java.io.File
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
+
+    private companion object {
+        private const val TERMUX_RUN_COMMAND_PERMISSION = "com.termux.permission.RUN_COMMAND"
+        private const val SHARED_TERMUX_DIR = "/storage/emulated/0/BraceCode"
+    }
 
     private data class OpenTab(
         val key: String,
@@ -95,11 +102,24 @@ class MainActivity : AppCompatActivity() {
     private var lastConsoleCommand: String? = null
     private var isCompiling = false
     private var suppressTabSync = false
+    private var pendingTermuxAction: (() -> Unit)? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var termuxPollRunnable: Runnable? = null
     private var statusClearRunnable: Runnable? = null
     private var isDestroyedActivity = false
+
+    private val requestTermuxPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val action = pendingTermuxAction
+            pendingTermuxAction = null
+            if (granted) {
+                action?.invoke()
+            } else {
+                appendConsole("error: Permiso $TERMUX_RUN_COMMAND_PERMISSION no concedido.\n")
+                showTermuxPermissionSettingsDialog()
+            }
+        }
 
     private val openFolderLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -391,6 +411,38 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    private fun ensureTermuxPermission(onGranted: () -> Unit) {
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            TERMUX_RUN_COMMAND_PERMISSION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (granted) {
+            onGranted()
+            return
+        }
+
+        pendingTermuxAction = onGranted
+        requestTermuxPermissionLauncher.launch(TERMUX_RUN_COMMAND_PERMISSION)
+    }
+
+    private fun showTermuxPermissionSettingsDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Permiso de Termux requerido")
+            .setMessage(
+                "Activa el permiso de Termux en Ajustes de la app y asegúrate de tener " +
+                    "allow-external-apps = true en ~/.termux/termux.properties."
+            )
+            .setPositiveButton("Abrir ajustes") { _, _ ->
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", packageName, null)
+                }
+                startActivity(intent)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun openVirtualTab(title: String, content: String) {
@@ -1118,19 +1170,46 @@ class MainActivity : AppCompatActivity() {
         saveActiveTab()
 
         val activeTab = openTabs.getOrNull(activeTabIndex)
-        val baseDir = currentRootDir ?: File(filesDir, "workspace")
-        val targetFile = activeTab?.localFile ?: File(baseDir, activeTab?.title ?: "main.cpp")
-        val parentDir = targetFile.parentFile ?: baseDir
-        val parentPath = parentDir.absolutePath
-        val folderName = parentDir.name.ifBlank { "workspace" }
+        val privateBase = File(filesDir, "workspace")
+        val targetFile = activeTab?.localFile ?: File(privateBase, activeTab?.title ?: "main.cpp")
+        val parentDir = targetFile.parentFile ?: privateBase
+        val rawPath = parentDir.absolutePath
+
+        val isPrivateAppPath = rawPath.startsWith("/data/user/0/$packageName") ||
+            rawPath.startsWith("/data/data/$packageName")
+
+        val termuxWorkDir = if (isPrivateAppPath) {
+            SHARED_TERMUX_DIR
+        } else {
+            rawPath
+        }
+
+        val folderName = File(termuxWorkDir).name.ifBlank { "BraceCode" }
         val safeFile = targetFile.name.replace("'", "'\\''")
-        val cmd = "g++ -std=c++17 -Wall -Wextra '$safeFile' -o app_out && ./app_out"
+        val safeSourceFile = targetFile.absolutePath.replace("'", "'\\''")
+
+        val cmd = if (isPrivateAppPath) {
+            val codeContent = activeTab?.content ?: runCatching { targetFile.readText() }.getOrDefault("")
+            val tempRelayFile = File(cacheDir, "termux_relay_${targetFile.name}")
+            runCatching { tempRelayFile.writeText(codeContent) }
+            val safeRelay = tempRelayFile.absolutePath.replace("'", "'\\''")
+            "mkdir -p '$termuxWorkDir' && cp '$safeRelay' '$safeFile' 2>/dev/null || cp '$safeSourceFile' '$safeFile' 2>/dev/null; g++ -std=c++17 -Wall -Wextra '$safeFile' -o app_out && ./app_out"
+        } else {
+            "g++ -std=c++17 -Wall -Wextra '$safeFile' -o app_out && ./app_out"
+        }
+
+        if (isPrivateAppPath) {
+            appendConsole("[INFO] Ruta privada detectada; usando carpeta compartida $termuxWorkDir\n")
+        }
 
         tvConsoleTabTitle.text = "termux: ~/$folderName $"
         lastConsoleCommand = cmd
-        appendConsole("$ cd '$parentPath' && $cmd\n")
-        termuxBridge.runCommand(cmd, workDir = parentPath)
+        appendConsole("$ cd '$termuxWorkDir' && $cmd\n")
+
         drawerLayout.openDrawer(GravityCompat.END)
+        ensureTermuxPermission {
+            termuxBridge.runCommand(cmd, workDir = termuxWorkDir)
+        }
     }
 
     private fun isTermuxInstalled(): Boolean = termuxBridge.isInstalled()
