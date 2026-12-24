@@ -17,11 +17,13 @@ class TermuxBridge(
 
     companion object {
         private const val TERMUX_PKG = "com.termux"
+        private const val TERMUX_ACTIVITY = "com.termux.app.TermuxActivity"
         private const val RUN_COMMAND_SERVICE = "com.termux.app.RunCommandService"
         private const val ACTION_RUN_COMMAND = "com.termux.RUN_COMMAND"
         private const val TERMUX_SH = "/data/data/com.termux/files/usr/bin/sh"
         private const val COOLDOWN_MS = 1200L
         private const val WATCHDOG_MS = 15000L
+        private const val BRING_TO_FRONT_DELAY_MS = 250L
     }
 
     private val appContext = context.applicationContext
@@ -53,7 +55,12 @@ class TermuxBridge(
 
     fun isBusy(): Boolean = busy.get()
 
-    fun runCommand(command: String, workDir: String? = null): Boolean {
+    fun runCommand(
+        command: String,
+        workDir: String? = null,
+        bringToFront: Boolean = true,
+        clearScreen: Boolean = false
+    ): Boolean {
         val trimmedCmd = command.trim()
         if (trimmedCmd.isEmpty()) return false
 
@@ -68,17 +75,19 @@ class TermuxBridge(
             return false
         }
 
+        val prefix = if (clearScreen) "clear && printf '\\033[3J' && " else ""
+        val baseCmd = "$prefix$trimmedCmd"
         val finalCommand = if (!workDir.isNullOrBlank()) {
-            "cd ${shellQuote(workDir)} && $trimmedCmd"
+            "cd ${shellQuote(workDir)} && $baseCmd"
         } else {
-            trimmedCmd
+            baseCmd
         }
 
         val intent = Intent(ACTION_RUN_COMMAND).apply {
             setClassName(TERMUX_PKG, RUN_COMMAND_SERVICE)
             putExtra("com.termux.RUN_COMMAND_PATH", TERMUX_SH)
             putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", finalCommand))
-            putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+            putExtra("com.termux.RUN_COMMAND_BACKGROUND", !bringToFront)
             if (!workDir.isNullOrBlank()) {
                 putExtra("com.termux.RUN_COMMAND_WORKDIR", workDir)
             }
@@ -98,6 +107,13 @@ class TermuxBridge(
         return try {
             appContext.startService(intent)
             onLog("[INFO] Enviado a Termux de forma segura.\n")
+
+            if (bringToFront) {
+                mainHandler.postDelayed({
+                    openTermuxForeground()
+                }, BRING_TO_FRONT_DELAY_MS)
+            }
+
             mainHandler.postDelayed({
                 clearWatchdog()
                 if (busy.getAndSet(false)) {
@@ -118,6 +134,17 @@ class TermuxBridge(
             onLog("error: No se pudo conectar con Termux: ${t.message}\n")
             false
         }
+    }
+
+    fun openTermuxForeground(): Boolean {
+        return runCatching {
+            val launchIntent = Intent(Intent.ACTION_MAIN).apply {
+                setClassName(TERMUX_PKG, TERMUX_ACTIVITY)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            appContext.startActivity(launchIntent)
+            true
+        }.getOrDefault(false)
     }
 
     fun release() {
