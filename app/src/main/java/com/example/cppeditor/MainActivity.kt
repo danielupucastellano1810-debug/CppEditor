@@ -43,6 +43,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.cppeditor.QuickBarAdapter.QuickAction
 import java.io.File
+import java.security.MessageDigest
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -237,6 +238,12 @@ class MainActivity : AppCompatActivity() {
         refreshTermuxStatus()
         startTermuxPolling()
         updateStatusBar()
+    }
+
+    private fun md5Hex(input: String): String {
+        val digest = MessageDigest.getInstance("MD5")
+            .digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
     private fun loadBuildProfilePref(): BuildProfile {
@@ -1283,7 +1290,8 @@ class MainActivity : AppCompatActivity() {
         val fileName = activeTab?.title ?: activeTab?.localFile?.name ?: "main.cpp"
         val safeFile = fileName.replace("'", "'\\''")
         val flags = currentBuildProfile.flags
-        val objFile = "$TERMUX_OBJ_CACHE_DIR/\$(printf '%s' '$termuxWorkDir/$safeFile' | md5sum | awk '{print \$1}').o"
+        val cacheKey = md5Hex("$termuxWorkDir/$fileName")
+        val objFile = "$TERMUX_OBJ_CACHE_DIR/${cacheKey}.o"
         val pauseSuffix = "; rc=\$?; printf '\\n[Exit %d] Enter para cerrar...' \"\$rc\"; read -r _"
 
         val compileAndRun =
@@ -1306,6 +1314,7 @@ class MainActivity : AppCompatActivity() {
                 Base64.NO_WRAP
             )
             "mkdir -p '$termuxWorkDir' && " +
+                "mkdir -p \"\$(dirname '$safeFile')\" && " +
                 "printf '%s' '$b64Code' | base64 -d > '$safeFile' && " +
                 compileAndRun + pauseSuffix
         } else {
