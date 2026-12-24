@@ -1165,44 +1165,84 @@ class MainActivity : AppCompatActivity() {
         updateStatusBar()
     }
 
+    private fun resolveSharedDirFromTreeUri(treeUri: Uri?): File? {
+        if (treeUri == null) return null
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return null
+        return resolveStoragePathFromDocId(docId)
+    }
+
+    private fun resolveSharedDirFromDocumentUri(docUri: Uri?): File? {
+        if (docUri == null) return null
+        val docId = runCatching { DocumentsContract.getDocumentId(docUri) }.getOrNull() ?: return null
+        val resolved = resolveStoragePathFromDocId(docId) ?: return null
+        return if (resolved.isDirectory) resolved else resolved.parentFile
+    }
+
+    private fun resolveStoragePathFromDocId(docId: String): File? {
+        val parts = docId.split(":", limit = 2)
+        if (parts.size != 2) return null
+        val volume = parts[0]
+        val relPath = parts[1].trim('/')
+
+        val baseDir = when {
+            volume.equals("primary", ignoreCase = true) -> File("/storage/emulated/0")
+            volume.isNotBlank() -> File("/storage/$volume")
+            else -> return null
+        }
+        return if (relPath.isEmpty()) baseDir else File(baseDir, relPath)
+    }
+
+    private fun isPrivateAppDirectory(path: String): Boolean {
+        return path.startsWith("/data/user/0/$packageName") ||
+            path.startsWith("/data/data/$packageName")
+    }
+
     private fun compileActiveProject() {
         if (isCompiling || termuxBridge.isBusy()) return
         saveActiveTab()
 
         val activeTab = openTabs.getOrNull(activeTabIndex)
         val privateBase = File(filesDir, "workspace")
-        val targetFile = activeTab?.localFile ?: File(privateBase, activeTab?.title ?: "main.cpp")
-        val parentDir = targetFile.parentFile ?: privateBase
-        val rawPath = parentDir.absolutePath
 
-        val isPrivateAppPath = rawPath.startsWith("/data/user/0/$packageName") ||
-            rawPath.startsWith("/data/data/$packageName")
-
-        val termuxWorkDir = if (isPrivateAppPath) {
-            SHARED_TERMUX_DIR
-        } else {
-            rawPath
+        val candidateDir: File? = when {
+            activeTab?.localFile != null -> activeTab.localFile?.parentFile
+            activeTab?.uri != null -> resolveSharedDirFromDocumentUri(activeTab.uri)
+                ?: resolveSharedDirFromTreeUri(currentTreeUri)
+            currentTreeUri != null -> resolveSharedDirFromTreeUri(currentTreeUri)
+            currentRootDir != null -> currentRootDir
+            else -> null
         }
 
-        val folderName = File(termuxWorkDir).name.ifBlank { "BraceCode" }
-        val safeFile = targetFile.name.replace("'", "'\\''")
-        val safeSourceFile = targetFile.absolutePath.replace("'", "'\\''")
+        val candidatePath = candidateDir?.absolutePath
+        val useFallbackSharedDir = candidatePath == null || isPrivateAppDirectory(candidatePath)
 
-        val cmd = if (isPrivateAppPath) {
+        val termuxWorkDir = if (useFallbackSharedDir) {
+            SHARED_TERMUX_DIR
+        } else {
+            candidatePath
+        }
+
+        val fileName = activeTab?.title ?: activeTab?.localFile?.name ?: "main.cpp"
+        val safeFile = fileName.replace("'", "'\\''")
+
+        val cmd = if (useFallbackSharedDir) {
+            val targetFile = activeTab?.localFile ?: File(privateBase, fileName)
             val codeContent = activeTab?.content ?: runCatching { targetFile.readText() }.getOrDefault("")
-            val tempRelayFile = File(cacheDir, "termux_relay_${targetFile.name}")
+            val tempRelayFile = File(cacheDir, "termux_relay_$fileName")
             runCatching { tempRelayFile.writeText(codeContent) }
             val safeRelay = tempRelayFile.absolutePath.replace("'", "'\\''")
-            "mkdir -p '$termuxWorkDir' && cp '$safeRelay' '$safeFile' 2>/dev/null || cp '$safeSourceFile' '$safeFile' 2>/dev/null; g++ -std=c++17 -Wall -Wextra '$safeFile' -o app_out && ./app_out"
+            "mkdir -p '$termuxWorkDir' && cp '$safeRelay' '$safeFile' 2>/dev/null; g++ -std=c++17 -Wall -Wextra '$safeFile' -o app_out && ./app_out"
         } else {
             "g++ -std=c++17 -Wall -Wextra '$safeFile' -o app_out && ./app_out"
         }
 
-        if (isPrivateAppPath) {
-            appendConsole("[INFO] Ruta privada detectada; usando carpeta compartida $termuxWorkDir\n")
+        if (useFallbackSharedDir) {
+            appendConsole("[INFO] Sin ruta compartida directa; usando respaldo $termuxWorkDir\n")
+        } else {
+            appendConsole("[INFO] Compilando en carpeta del proyecto: $termuxWorkDir\n")
         }
 
-        tvConsoleTabTitle.text = "termux: ~/$folderName $"
+        tvConsoleTabTitle.text = "termux: $termuxWorkDir $"
         lastConsoleCommand = cmd
         appendConsole("$ cd '$termuxWorkDir' && $cmd\n")
 
