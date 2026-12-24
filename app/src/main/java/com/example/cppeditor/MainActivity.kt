@@ -1290,21 +1290,51 @@ class MainActivity : AppCompatActivity() {
         val fileName = activeTab?.title ?: activeTab?.localFile?.name ?: "main.cpp"
         val safeFile = fileName.replace("'", "'\\''")
         val flags = currentBuildProfile.flags
-        val cacheKey = md5Hex("$termuxWorkDir/$fileName")
-        val objFile = "$TERMUX_OBJ_CACHE_DIR/${cacheKey}.o"
+        val projectHash = md5Hex(termuxWorkDir)
+        val projectObjDir = "$TERMUX_OBJ_CACHE_DIR/$projectHash"
         val pauseSuffix = "; rc=\$?; printf '\\n[Exit %d] Enter para cerrar...' \"\$rc\"; read -r _"
 
-        val compileAndRun =
-            "mkdir -p '$TERMUX_OBJ_CACHE_DIR' \"\$HOME/.cache\" && " +
+        val compileAndRun = if (useFallbackSharedDir) {
+            val objFile = "$projectObjDir/${md5Hex(fileName)}.o"
+            "mkdir -p '$projectObjDir' \"\$HOME/.cache\" && " +
                 "COMPILER=\$(command -v clang++ >/dev/null 2>&1 && echo 'clang++' || echo 'g++'); " +
                 "if command -v ccache >/dev/null 2>&1; then " +
                 "  CCACHE_SLOPPINESS=time_macros,file_macro,include_file_mtime " +
-                "  ccache \$COMPILER -std=c++17 $flags -c '$safeFile' -o '$objFile'; " +
+                "  ccache \$COMPILER -std=c++17 $flags -I. -c '$safeFile' -o '$objFile'; " +
                 "else " +
-                "  \$COMPILER -std=c++17 $flags -c '$safeFile' -o '$objFile'; " +
+                "  \$COMPILER -std=c++17 $flags -I. -c '$safeFile' -o '$objFile'; " +
                 "fi && " +
                 "\$COMPILER '$objFile' -o $TERMUX_EXEC_BIN && " +
                 "chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN"
+        } else {
+            "mkdir -p '$projectObjDir' \"\$HOME/.cache\" && " +
+                "COMPILER=\$(command -v clang++ >/dev/null 2>&1 && echo 'clang++' || echo 'g++'); " +
+                "HAS_CCACHE=\$(command -v ccache >/dev/null 2>&1 && echo 1 || echo 0); " +
+                "INC='-I.'; [ -d include ] && INC=\"\$INC -Iinclude\"; " +
+                "OBJS=''; " +
+                "FAILED=0; " +
+                "while IFS= read -r -d '' SRC; do " +
+                "  REL=\${SRC#./}; " +
+                "  SAFE_NAME=\$(printf '%s' \"\$REL\" | tr '/ ' '__'); " +
+                "  OBJ='$projectObjDir/'\"\$SAFE_NAME\".o; " +
+                "  if [ ! -f \"\$OBJ\" ] || [ \"\$SRC\" -nt \"\$OBJ\" ]; then " +
+                "    printf '[CC] %s\\n' \"\$REL\"; " +
+                "    if [ \"\$HAS_CCACHE\" -eq 1 ]; then " +
+                "      CCACHE_SLOPPINESS=time_macros,file_macro,include_file_mtime ccache \$COMPILER -std=c++17 $flags \$INC -c \"\$SRC\" -o \"\$OBJ\" || { FAILED=1; break; }; " +
+                "    else " +
+                "      \$COMPILER -std=c++17 $flags \$INC -c \"\$SRC\" -o \"\$OBJ\" || { FAILED=1; break; }; " +
+                "    fi; " +
+                "  fi; " +
+                "  OBJS=\"\$OBJS '\$OBJ'\"; " +
+                "done < <(find . -type f -name '*.cpp' ! -path '*/.*' ! -path './\$HOME*' -print0); " +
+                "if [ \"\$FAILED\" -eq 0 ] && [ -n \"\$OBJS\" ]; then " +
+                "  printf '[LD] Enlazando ejecutable...\\n'; " +
+                "  eval \"\$COMPILER \$OBJS -o $TERMUX_EXEC_BIN\" && " +
+                "  chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN; " +
+                "elif [ \"\$FAILED\" -eq 0 ]; then " +
+                "  printf '[ERROR] No se encontraron archivos .cpp en %s\\n' \"\$PWD\"; " +
+                "fi"
+        }
 
         val cmd = if (useFallbackSharedDir) {
             val targetFile = activeTab?.localFile ?: File(privateBase, fileName)
@@ -1325,7 +1355,7 @@ class MainActivity : AppCompatActivity() {
         if (useFallbackSharedDir) {
             appendConsole("[INFO] Sin ruta compartida directa; usando respaldo $termuxWorkDir\n")
         } else {
-            appendConsole("[INFO] Compilando en carpeta del proyecto: $termuxWorkDir\n")
+            appendConsole("[INFO] Compilación multi-archivo en: $termuxWorkDir\n")
         }
 
         updateConsoleProfileTitle(termuxWorkDir)
