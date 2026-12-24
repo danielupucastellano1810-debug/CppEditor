@@ -1281,7 +1281,7 @@ class MainActivity : AppCompatActivity() {
         val candidatePath = candidateDir?.absolutePath
         val useFallbackSharedDir = candidatePath == null || isPrivateAppDirectory(candidatePath)
 
-        val termuxWorkDir = if (useFallbackSharedDir) {
+        val termuxWorkDir: String = if (useFallbackSharedDir || candidatePath == null) {
             SHARED_TERMUX_DIR
         } else {
             candidatePath
