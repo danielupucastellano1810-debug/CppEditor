@@ -1259,6 +1259,27 @@ class MainActivity : AppCompatActivity() {
             path.startsWith("/data/data/$packageName")
     }
 
+    private fun countCppFiles(dir: File?): Int {
+        if (dir == null || !dir.exists() || !dir.isDirectory) return 0
+        var count = 0
+        val stack = ArrayDeque<File>()
+        stack.add(dir)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeFirst()
+            val children = current.listFiles() ?: continue
+            for (child in children) {
+                if (child.name.startsWith(".") || child.name == "\$HOME") continue
+                if (child.isDirectory) {
+                    stack.add(child)
+                } else if (child.extension.equals("cpp", ignoreCase = true)) {
+                    count++
+                    if (count > 1) return count
+                }
+            }
+        }
+        return count
+    }
+
     private fun compileActiveProject() {
         if (isCompiling || termuxBridge.isBusy()) return
 
@@ -1295,20 +1316,33 @@ class MainActivity : AppCompatActivity() {
         val listFile = "$projectObjDir/srcs.list"
         val pauseSuffix = "; rc=\$?; printf '\\n[Exit %d] Enter para cerrar...' \"\$rc\"; read -r _"
 
-        val compileAndRun = if (useFallbackSharedDir) {
-            val objFile = "$projectObjDir/${md5Hex(fileName)}.o"
-            "mkdir -p '$projectObjDir' \"\$HOME/.cache\" && " +
+        val ansiSetup =
+            "C_CC='\\033[1;36m'; C_LD='\\033[1;35m'; C_ERR='\\033[1;31m'; C_RST='\\033[0m'; "
+
+        val singleFileFastCmd =
+            ansiSetup +
+                "mkdir -p '$projectObjDir' \"\$HOME/.cache\" && " +
                 "COMPILER=\$(command -v clang++ >/dev/null 2>&1 && echo 'clang++' || echo 'g++'); " +
-                "if command -v ccache >/dev/null 2>&1; then " +
-                "  CCACHE_SLOPPINESS=time_macros,file_macro,include_file_mtime " +
-                "  ccache \$COMPILER -std=c++17 $flags -I. -c '$safeFile' -o '$objFile'; " +
-                "else " +
-                "  \$COMPILER -std=c++17 $flags -I. -c '$safeFile' -o '$objFile'; " +
-                "fi && " +
-                "\$COMPILER '$objFile' -o $TERMUX_EXEC_BIN && " +
-                "chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN"
+                "OBJ='$projectObjDir/${md5Hex(fileName)}.o'; " +
+                "if [ ! -f \"\$OBJ\" ] || [ '$safeFile' -nt \"\$OBJ\" ]; then " +
+                "  printf '\${C_CC}[CC] %s\${C_RST}\\n' '$safeFile'; " +
+                "  if command -v ccache >/dev/null 2>&1; then " +
+                "    CCACHE_TEMPDIR=\"\$HOME/.cache/ccache_tmp\" CCACHE_SLOPPINESS=time_macros,file_macro,include_file_mtime " +
+                "    ccache \$COMPILER -std=c++17 $flags -I. -c '$safeFile' -o '\$OBJ' || exit 1; " +
+                "  else " +
+                "    \$COMPILER -std=c++17 $flags -I. -c '$safeFile' -o '\$OBJ' || exit 1; " +
+                "  fi; " +
+                "fi; " +
+                "printf '\${C_LD}[LD] Vinculando ejecutable...\${C_RST}\\n'; " +
+                "\$COMPILER '\$OBJ' -o $TERMUX_EXEC_BIN && chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN"
+
+        val cppCount = if (useFallbackSharedDir) 1 else countCppFiles(candidateDir)
+
+        val compileAndRun = if (useFallbackSharedDir || cppCount <= 1) {
+            singleFileFastCmd
         } else {
-            "mkdir -p '$projectObjDir' \"\$HOME/.cache\" && " +
+            ansiSetup +
+                "mkdir -p '$projectObjDir' \"\$HOME/.cache\" && " +
                 "COMPILER=\$(command -v clang++ >/dev/null 2>&1 && echo 'clang++' || echo 'g++'); " +
                 "HAS_CCACHE=\$(command -v ccache >/dev/null 2>&1 && echo 1 || echo 0); " +
                 "INC='-I.'; [ -d include ] && INC=\"\$INC -Iinclude\"; " +
@@ -1321,9 +1355,10 @@ class MainActivity : AppCompatActivity() {
                 "  SAFE_NAME=\$(printf '%s' \"\$REL\" | tr '/ ' '__'); " +
                 "  OBJ='$projectObjDir/'\"\$SAFE_NAME\".o; " +
                 "  if [ ! -f \"\$OBJ\" ] || [ \"\$SRC\" -nt \"\$OBJ\" ]; then " +
-                "    printf '[CC] %s\\n' \"\$REL\"; " +
+                "    printf '\${C_CC}[CC] %s\${C_RST}\\n' \"\$REL\"; " +
                 "    if [ \"\$HAS_CCACHE\" -eq 1 ]; then " +
-                "      CCACHE_SLOPPINESS=time_macros,file_macro,include_file_mtime ccache \$COMPILER -std=c++17 $flags \$INC -c \"\$SRC\" -o \"\$OBJ\" || { FAILED=1; break; }; " +
+                "      CCACHE_TEMPDIR=\"\$HOME/.cache/ccache_tmp\" CCACHE_SLOPPINESS=time_macros,file_macro,include_file_mtime " +
+                "      ccache \$COMPILER -std=c++17 $flags \$INC -c \"\$SRC\" -o \"\$OBJ\" || { FAILED=1; break; }; " +
                 "    else " +
                 "      \$COMPILER -std=c++17 $flags \$INC -c \"\$SRC\" -o \"\$OBJ\" || { FAILED=1; break; }; " +
                 "    fi; " +
@@ -1331,11 +1366,11 @@ class MainActivity : AppCompatActivity() {
                 "  OBJS=\"\$OBJS '\$OBJ'\"; " +
                 "done < '$listFile'; " +
                 "if [ \"\$FAILED\" -eq 0 ] && [ \"\$FOUND\" -eq 1 ]; then " +
-                "  printf '[LD] Enlazando ejecutable...\\n'; " +
+                "  printf '\${C_LD}[LD] Vinculando ejecutable...\${C_RST}\\n'; " +
                 "  eval \"\$COMPILER \$OBJS -o $TERMUX_EXEC_BIN\" && " +
                 "  chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN; " +
                 "elif [ \"\$FAILED\" -eq 0 ]; then " +
-                "  printf '[ERROR] No se encontraron archivos .cpp en %s\\n' \"\$PWD\"; " +
+                "  printf '\${C_ERR}[ERROR] No se encontraron archivos .cpp en %s\${C_RST}\\n' \"\$PWD\"; " +
                 "fi"
         }
 
@@ -1357,6 +1392,8 @@ class MainActivity : AppCompatActivity() {
         tvConsoleOutput.text = ""
         if (useFallbackSharedDir) {
             appendConsole("[INFO] Sin ruta compartida directa; usando respaldo $termuxWorkDir\n")
+        } else if (cppCount <= 1) {
+            appendConsole("[INFO] Compilación rápida (1 archivo): $termuxWorkDir\n")
         } else {
             appendConsole("[INFO] Compilación multi-archivo en: $termuxWorkDir\n")
         }
@@ -1420,6 +1457,8 @@ class MainActivity : AppCompatActivity() {
 
             val color = when {
                 line.startsWith("$ ") -> 0xFF60A5FA.toInt()
+                line.startsWith("[CC]") -> 0xFF38BDF8.toInt()
+                line.startsWith("[LD]") || line.contains("vinculando", ignoreCase = true) -> 0xFFC084FC.toInt()
                 line.startsWith("[INFO]") -> 0xFF93C5FD.toInt()
                 line.startsWith("[SUCCESS]") -> 0xFF22C55E.toInt()
                 line.startsWith("[TERMUX]") -> 0xFFF59E0B.toInt()
