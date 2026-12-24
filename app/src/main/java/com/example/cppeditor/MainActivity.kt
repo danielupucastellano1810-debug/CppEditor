@@ -51,6 +51,7 @@ class MainActivity : AppCompatActivity() {
         private const val TERMUX_RUN_COMMAND_PERMISSION = "com.termux.permission.RUN_COMMAND"
         private const val SHARED_TERMUX_DIR = "/storage/emulated/0/BraceCode"
         private const val TERMUX_EXEC_BIN = "\$HOME/.cache/brace_app_out"
+        private const val TERMUX_OBJ_CACHE_DIR = "\$HOME/.cache/brace_obj"
     }
 
     private enum class BuildProfile(val label: String, val flags: String) {
@@ -1253,9 +1254,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun compileActiveProject() {
         if (isCompiling || termuxBridge.isBusy()) return
-        saveActiveTab()
 
         val activeTab = openTabs.getOrNull(activeTabIndex)
+        if (activeTab?.modified == true) {
+            saveActiveTab()
+        }
+
         val privateBase = File(filesDir, "workspace")
 
         val candidateDir: File? = when {
@@ -1279,7 +1283,20 @@ class MainActivity : AppCompatActivity() {
         val fileName = activeTab?.title ?: activeTab?.localFile?.name ?: "main.cpp"
         val safeFile = fileName.replace("'", "'\\''")
         val flags = currentBuildProfile.flags
+        val objFile = "$TERMUX_OBJ_CACHE_DIR/\$(printf '%s' '$termuxWorkDir/$safeFile' | md5sum | awk '{print \$1}').o"
         val pauseSuffix = "; rc=\$?; printf '\\n[Exit %d] Enter para cerrar...' \"\$rc\"; read -r _"
+
+        val compileAndRun =
+            "mkdir -p '$TERMUX_OBJ_CACHE_DIR' \"\$HOME/.cache\" && " +
+                "COMPILER=\$(command -v clang++ >/dev/null 2>&1 && echo 'clang++' || echo 'g++'); " +
+                "if command -v ccache >/dev/null 2>&1; then " +
+                "  CCACHE_SLOPPINESS=time_macros,file_macro,include_file_mtime " +
+                "  ccache \$COMPILER -std=c++17 $flags -c '$safeFile' -o '$objFile'; " +
+                "else " +
+                "  \$COMPILER -std=c++17 $flags -c '$safeFile' -o '$objFile'; " +
+                "fi && " +
+                "\$COMPILER '$objFile' -o $TERMUX_EXEC_BIN && " +
+                "chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN"
 
         val cmd = if (useFallbackSharedDir) {
             val targetFile = activeTab?.localFile ?: File(privateBase, fileName)
@@ -1288,16 +1305,11 @@ class MainActivity : AppCompatActivity() {
                 codeContent.toByteArray(Charsets.UTF_8),
                 Base64.NO_WRAP
             )
-            "mkdir -p '$termuxWorkDir' \"\$HOME/.cache\" && " +
+            "mkdir -p '$termuxWorkDir' && " +
                 "printf '%s' '$b64Code' | base64 -d > '$safeFile' && " +
-                "CC=\$(command -v ccache >/dev/null 2>&1 && echo 'ccache g++' || echo 'g++'); " +
-                "\$CC -std=c++17 $flags '$safeFile' -o $TERMUX_EXEC_BIN && " +
-                "chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN" + pauseSuffix
+                compileAndRun + pauseSuffix
         } else {
-            "mkdir -p \"\$HOME/.cache\" && " +
-                "CC=\$(command -v ccache >/dev/null 2>&1 && echo 'ccache g++' || echo 'g++'); " +
-                "\$CC -std=c++17 $flags '$safeFile' -o $TERMUX_EXEC_BIN && " +
-                "chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN" + pauseSuffix
+            compileAndRun + pauseSuffix
         }
 
         tvConsoleOutput.text = ""
