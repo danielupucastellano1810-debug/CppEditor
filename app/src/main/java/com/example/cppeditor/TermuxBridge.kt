@@ -1,5 +1,6 @@
 package com.example.cppeditor
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -24,6 +25,7 @@ class TermuxBridge(
         private const val COOLDOWN_MS = 1200L
         private const val WATCHDOG_MS = 15000L
         private const val BRING_TO_FRONT_DELAY_MS = 250L
+        private const val RETRY_AFTER_FOREGROUND_MS = 900L
     }
 
     private val appContext = context.applicationContext
@@ -104,8 +106,10 @@ class TermuxBridge(
         onBusyChanged(true)
         armWatchdog()
 
+        val dispatchContext = context as? Activity ?: appContext
+
         return try {
-            appContext.startService(intent)
+            dispatchContext.startService(intent)
             onLog("[INFO] Enviado a Termux de forma segura.\n")
 
             if (bringToFront) {
@@ -127,6 +131,31 @@ class TermuxBridge(
             onBusyChanged(false)
             onLog("error: Permiso denegado por Termux (RUN_COMMAND): ${se.message}\n")
             false
+        } catch (ise: IllegalStateException) {
+            val msg = ise.message.orEmpty()
+            if (msg.contains("background", ignoreCase = true) && bringToFront) {
+                onLog("[TERMUX] Android bloqueó el servicio en segundo plano; abriendo Termux para reintentar...\n")
+                openTermuxForeground()
+                mainHandler.postDelayed({
+                    runCatching {
+                        dispatchContext.startService(intent)
+                        onLog("[INFO] Reenviado a Termux tras traerlo al frente.\n")
+                    }.onFailure { retryErr ->
+                        onLog("error: Reintento fallido: ${retryErr.message}\n")
+                    }
+                    clearWatchdog()
+                    if (busy.getAndSet(false)) {
+                        onBusyChanged(false)
+                    }
+                }, RETRY_AFTER_FOREGROUND_MS)
+                true
+            } else {
+                clearWatchdog()
+                busy.set(false)
+                onBusyChanged(false)
+                onLog("error: No se pudo conectar con Termux: ${ise.message}\n")
+                false
+            }
         } catch (t: Throwable) {
             clearWatchdog()
             busy.set(false)
@@ -142,7 +171,8 @@ class TermuxBridge(
                 setClassName(TERMUX_PKG, TERMUX_ACTIVITY)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
-            appContext.startActivity(launchIntent)
+            val launchContext = context as? Activity ?: appContext
+            launchContext.startActivity(launchIntent)
             true
         }.getOrDefault(false)
     }
