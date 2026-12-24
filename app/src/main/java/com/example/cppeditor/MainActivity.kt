@@ -1292,6 +1292,7 @@ class MainActivity : AppCompatActivity() {
         val flags = currentBuildProfile.flags
         val projectHash = md5Hex(termuxWorkDir)
         val projectObjDir = "$TERMUX_OBJ_CACHE_DIR/$projectHash"
+        val listFile = "$projectObjDir/srcs.list"
         val pauseSuffix = "; rc=\$?; printf '\\n[Exit %d] Enter para cerrar...' \"\$rc\"; read -r _"
 
         val compileAndRun = if (useFallbackSharedDir) {
@@ -1311,9 +1312,11 @@ class MainActivity : AppCompatActivity() {
                 "COMPILER=\$(command -v clang++ >/dev/null 2>&1 && echo 'clang++' || echo 'g++'); " +
                 "HAS_CCACHE=\$(command -v ccache >/dev/null 2>&1 && echo 1 || echo 0); " +
                 "INC='-I.'; [ -d include ] && INC=\"\$INC -Iinclude\"; " +
-                "OBJS=''; " +
-                "FAILED=0; " +
-                "while IFS= read -r -d '' SRC; do " +
+                "find . -type f -name '*.cpp' ! -path '*/.*' ! -path './\$HOME*' > '$listFile' && " +
+                "OBJS=''; FAILED=0; FOUND=0; " +
+                "while IFS= read -r SRC; do " +
+                "  [ -z \"\$SRC\" ] && continue; " +
+                "  FOUND=1; " +
                 "  REL=\${SRC#./}; " +
                 "  SAFE_NAME=\$(printf '%s' \"\$REL\" | tr '/ ' '__'); " +
                 "  OBJ='$projectObjDir/'\"\$SAFE_NAME\".o; " +
@@ -1326,8 +1329,8 @@ class MainActivity : AppCompatActivity() {
                 "    fi; " +
                 "  fi; " +
                 "  OBJS=\"\$OBJS '\$OBJ'\"; " +
-                "done < <(find . -type f -name '*.cpp' ! -path '*/.*' ! -path './\$HOME*' -print0); " +
-                "if [ \"\$FAILED\" -eq 0 ] && [ -n \"\$OBJS\" ]; then " +
+                "done < '$listFile'; " +
+                "if [ \"\$FAILED\" -eq 0 ] && [ \"\$FOUND\" -eq 1 ]; then " +
                 "  printf '[LD] Enlazando ejecutable...\\n'; " +
                 "  eval \"\$COMPILER \$OBJS -o $TERMUX_EXEC_BIN\" && " +
                 "  chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN; " +
