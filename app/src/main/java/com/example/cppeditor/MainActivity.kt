@@ -18,6 +18,7 @@ import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -50,6 +51,11 @@ class MainActivity : AppCompatActivity() {
         private const val TERMUX_RUN_COMMAND_PERMISSION = "com.termux.permission.RUN_COMMAND"
         private const val SHARED_TERMUX_DIR = "/storage/emulated/0/BraceCode"
         private const val TERMUX_EXEC_BIN = "\$HOME/.cache/brace_app_out"
+    }
+
+    private enum class BuildProfile(val label: String, val flags: String) {
+        FAST("Rápido", "-O0 -Wall"),
+        STRICT("Estricto", "-O0 -Wall -Wextra")
     }
 
     private data class OpenTab(
@@ -96,6 +102,7 @@ class MainActivity : AppCompatActivity() {
     private var activeFilePath: String? = null
     private val expandedDirs = HashSet<String>()
 
+    private var currentBuildProfile: BuildProfile = BuildProfile.FAST
     private var currentLine = 1
     private var currentCol = 1
     private var lastDiagnosticsErrors = 0
@@ -143,6 +150,7 @@ class MainActivity : AppCompatActivity() {
                 btnNewFile.alpha = 1f
                 btnNewFolder.alpha = 1f
                 treeExplorer.setRootTree(uri, openTabs.getOrNull(activeTabIndex)?.uri)
+                updateConsoleProfileTitle(resolveSharedDirFromTreeUri(uri)?.absolutePath)
             }
         }
 
@@ -205,6 +213,7 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
+        currentBuildProfile = loadBuildProfilePref()
         tvFontSize.text = String.format(Locale.US, "%.1fsp", editorView.getFontSizeSp())
 
         setupQuickBar()
@@ -219,13 +228,51 @@ class MainActivity : AppCompatActivity() {
             expandedDirs.add(savedRoot.absolutePath)
         }
         refreshExplorer()
+        updateConsoleProfileTitle()
 
-        val initialCode = "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code\" << std::endl;\n    return 0;\n}\n"
+        val initialCode = "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code Black\" << std::endl;\n    return 0;\n}\n"
         openVirtualTab("main.cpp", initialCode)
 
         refreshTermuxStatus()
         startTermuxPolling()
         updateStatusBar()
+    }
+
+    private fun loadBuildProfilePref(): BuildProfile {
+        val saved = getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
+            .getString("build_profile", BuildProfile.FAST.name)
+        return runCatching { BuildProfile.valueOf(saved ?: BuildProfile.FAST.name) }
+            .getOrDefault(BuildProfile.FAST)
+    }
+
+    private fun saveBuildProfilePref(profile: BuildProfile) {
+        getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("build_profile", profile.name)
+            .apply()
+    }
+
+    private fun toggleBuildProfile() {
+        currentBuildProfile = if (currentBuildProfile == BuildProfile.FAST) {
+            BuildProfile.STRICT
+        } else {
+            BuildProfile.FAST
+        }
+        saveBuildProfilePref(currentBuildProfile)
+        updateConsoleProfileTitle()
+        Toast.makeText(
+            this,
+            "Perfil: ${currentBuildProfile.label} (${currentBuildProfile.flags})",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun updateConsoleProfileTitle(workDir: String? = null) {
+        val dir = workDir
+            ?: resolveSharedDirFromTreeUri(currentTreeUri)?.absolutePath
+            ?: currentRootDir?.absolutePath
+            ?: SHARED_TERMUX_DIR
+        tvConsoleTabTitle.text = "termux [${currentBuildProfile.label}]: $dir $"
     }
 
     private fun saveTreeUriPref(uri: Uri?) {
@@ -324,6 +371,11 @@ class MainActivity : AppCompatActivity() {
             drawerLayout.openDrawer(GravityCompat.END)
         }
 
+        tvConsoleTabTitle.setOnLongClickListener {
+            toggleBuildProfile()
+            true
+        }
+
         findViewById<ImageButton>(R.id.btnSearchTop).setOnClickListener {
             showSearchDialog()
         }
@@ -375,6 +427,7 @@ class MainActivity : AppCompatActivity() {
             saveRootDirPref(null)
             treeExplorer.setRootTree(null)
             refreshExplorer()
+            updateConsoleProfileTitle(SHARED_TERMUX_DIR)
         }
 
         findViewById<Button>(R.id.btnInstallTermux).setOnClickListener {
@@ -1225,16 +1278,26 @@ class MainActivity : AppCompatActivity() {
 
         val fileName = activeTab?.title ?: activeTab?.localFile?.name ?: "main.cpp"
         val safeFile = fileName.replace("'", "'\\''")
+        val flags = currentBuildProfile.flags
+        val pauseSuffix = "; rc=\$?; printf '\\n[Exit %d] Enter para cerrar...' \"\$rc\"; read -r _"
 
         val cmd = if (useFallbackSharedDir) {
             val targetFile = activeTab?.localFile ?: File(privateBase, fileName)
             val codeContent = activeTab?.content ?: runCatching { targetFile.readText() }.getOrDefault("")
-            val tempRelayFile = File(cacheDir, "termux_relay_$fileName")
-            runCatching { tempRelayFile.writeText(codeContent) }
-            val safeRelay = tempRelayFile.absolutePath.replace("'", "'\\''")
-            "mkdir -p '$termuxWorkDir' \"\$HOME/.cache\" && cp '$safeRelay' '$safeFile' 2>/dev/null; g++ -std=c++17 -Wall -Wextra '$safeFile' -o $TERMUX_EXEC_BIN && chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN"
+            val b64Code = Base64.encodeToString(
+                codeContent.toByteArray(Charsets.UTF_8),
+                Base64.NO_WRAP
+            )
+            "mkdir -p '$termuxWorkDir' \"\$HOME/.cache\" && " +
+                "printf '%s' '$b64Code' | base64 -d > '$safeFile' && " +
+                "CC=\$(command -v ccache >/dev/null 2>&1 && echo 'ccache g++' || echo 'g++'); " +
+                "\$CC -std=c++17 $flags '$safeFile' -o $TERMUX_EXEC_BIN && " +
+                "chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN" + pauseSuffix
         } else {
-            "mkdir -p \"\$HOME/.cache\" && g++ -std=c++17 -Wall -Wextra '$safeFile' -o $TERMUX_EXEC_BIN && chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN"
+            "mkdir -p \"\$HOME/.cache\" && " +
+                "CC=\$(command -v ccache >/dev/null 2>&1 && echo 'ccache g++' || echo 'g++'); " +
+                "\$CC -std=c++17 $flags '$safeFile' -o $TERMUX_EXEC_BIN && " +
+                "chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN" + pauseSuffix
         }
 
         tvConsoleOutput.text = ""
@@ -1244,7 +1307,7 @@ class MainActivity : AppCompatActivity() {
             appendConsole("[INFO] Compilando en carpeta del proyecto: $termuxWorkDir\n")
         }
 
-        tvConsoleTabTitle.text = "termux: $termuxWorkDir $"
+        updateConsoleProfileTitle(termuxWorkDir)
         lastConsoleCommand = cmd
         appendConsole("$ cd '$termuxWorkDir' && clear && printf '\\033[3J' && $cmd\n")
 
