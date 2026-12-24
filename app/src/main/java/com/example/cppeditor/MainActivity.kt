@@ -49,6 +49,7 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         private const val TERMUX_RUN_COMMAND_PERMISSION = "com.termux.permission.RUN_COMMAND"
         private const val SHARED_TERMUX_DIR = "/storage/emulated/0/BraceCode"
+        private const val TERMUX_EXEC_BIN = "\$HOME/.cache/brace_app_out"
     }
 
     private data class OpenTab(
@@ -1231,9 +1232,9 @@ class MainActivity : AppCompatActivity() {
             val tempRelayFile = File(cacheDir, "termux_relay_$fileName")
             runCatching { tempRelayFile.writeText(codeContent) }
             val safeRelay = tempRelayFile.absolutePath.replace("'", "'\\''")
-            "mkdir -p '$termuxWorkDir' && cp '$safeRelay' '$safeFile' 2>/dev/null; g++ -std=c++17 -Wall -Wextra '$safeFile' -o app_out && ./app_out"
+            "mkdir -p '$termuxWorkDir' \"\$HOME/.cache\" && cp '$safeRelay' '$safeFile' 2>/dev/null; g++ -std=c++17 -Wall -Wextra '$safeFile' -o $TERMUX_EXEC_BIN && chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN"
         } else {
-            "g++ -std=c++17 -Wall -Wextra '$safeFile' -o app_out && ./app_out"
+            "mkdir -p \"\$HOME/.cache\" && g++ -std=c++17 -Wall -Wextra '$safeFile' -o $TERMUX_EXEC_BIN && chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN"
         }
 
         tvConsoleOutput.text = ""
