@@ -1236,6 +1236,7 @@ class MainActivity : AppCompatActivity() {
             "g++ -std=c++17 -Wall -Wextra '$safeFile' -o app_out && ./app_out"
         }
 
+        tvConsoleOutput.text = ""
         if (useFallbackSharedDir) {
             appendConsole("[INFO] Sin ruta compartida directa; usando respaldo $termuxWorkDir\n")
         } else {
@@ -1244,11 +1245,16 @@ class MainActivity : AppCompatActivity() {
 
         tvConsoleTabTitle.text = "termux: $termuxWorkDir $"
         lastConsoleCommand = cmd
-        appendConsole("$ cd '$termuxWorkDir' && $cmd\n")
+        appendConsole("$ cd '$termuxWorkDir' && clear && printf '\\033[3J' && $cmd\n")
 
         drawerLayout.openDrawer(GravityCompat.END)
         ensureTermuxPermission {
-            termuxBridge.runCommand(cmd, workDir = termuxWorkDir)
+            termuxBridge.runCommand(
+                command = cmd,
+                workDir = termuxWorkDir,
+                bringToFront = true,
+                clearScreen = true
+            )
         }
     }
 
