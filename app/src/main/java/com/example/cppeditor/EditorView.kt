@@ -25,8 +25,12 @@ import android.view.ViewConfiguration
 import android.widget.OverScroller
 import androidx.appcompat.widget.AppCompatEditText
 import com.example.cppeditor.editor.EditorSyntaxController
+import com.example.cppeditor.language.FallbackSymbolSupport
 import com.example.cppeditor.language.LanguageSupport
+import com.example.cppeditor.language.NavSymbolItem
 import com.example.cppeditor.language.PlainTextLanguage
+import com.example.cppeditor.language.SymbolOccurrence
+import com.example.cppeditor.language.SymbolSupport
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -778,15 +782,26 @@ class EditorView @JvmOverloads constructor(
         applyAtomicEditWithSelection(updated, s, e)
     }
 
-    fun getIdentifierAtCursor(): String? = text?.toString()?.let { CppCodeAnalyzer.getIdentifierAtCursor(it, selectionStart) }
-    fun getSelectedOrIdentifierAtCursor(): String? = text?.toString()?.let { CppCodeAnalyzer.getSelectedOrIdentifierAtCursor(it, selectionStart, selectionEnd) }
-    fun findSymbolOccurrences(name: String): List<SymbolMatch> = text?.toString()?.let { CppCodeAnalyzer.findSymbolOccurrences(it, name) } ?: emptyList()
+    private fun symbolProvider(): SymbolSupport =
+        currentLanguageSupport as? SymbolSupport ?: FallbackSymbolSupport
+
+    fun getIdentifierAtCursor(): String? =
+        text?.toString()?.let { symbolProvider().identifierAt(it, selectionStart) }
+
+    fun getSelectedOrIdentifierAtCursor(): String? =
+        text?.toString()?.let { symbolProvider().selectedOrIdentifierAt(it, selectionStart, selectionEnd) }
+
+    fun findSymbolOccurrences(name: String): List<SymbolOccurrence> =
+        text?.toString()?.let { symbolProvider().findOccurrences(it, name) } ?: emptyList()
+
     fun countSymbolOccurrences(name: String): Int = findSymbolOccurrences(name).size
-    fun listFunctionsAndIncludes(): List<NavItem> = text?.toString()?.let { CppCodeAnalyzer.listFunctionsAndIncludes(it) } ?: emptyList()
+
+    fun listOutlineSymbols(): List<NavSymbolItem> =
+        text?.toString()?.let { symbolProvider().listOutline(it) } ?: emptyList()
 
     fun renameSymbol(oldName: String, newName: String): Int {
         val content = text?.toString() ?: return 0
-        val res = CppCodeAnalyzer.renameSymbol(content, oldName, newName)
+        val res = symbolProvider().renameSymbol(content, oldName, newName)
         if (res.replacements < 0) return -1
         if (res.replacements > 0) applyAtomicEdit(res.text, selectionStart.coerceIn(0, res.text.length))
         return res.replacements
