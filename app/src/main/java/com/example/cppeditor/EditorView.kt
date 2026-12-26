@@ -1,5 +1,6 @@
 package com.example.cppeditor
 
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -31,6 +32,7 @@ import com.example.cppeditor.language.NavSymbolItem
 import com.example.cppeditor.language.PlainTextLanguage
 import com.example.cppeditor.language.SymbolOccurrence
 import com.example.cppeditor.language.SymbolSupport
+import com.example.cppeditor.editor.EditorAutocomplete
 import kotlin.math.abs
 import kotlin.math.max
 
