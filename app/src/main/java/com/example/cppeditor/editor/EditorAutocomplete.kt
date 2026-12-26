@@ -1,4 +1,4 @@
-package com.example.cppeditor
+package com.example.cppeditor.editor
 
 import android.content.Context
 import android.graphics.Color
@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.ListPopupWindow
 import android.widget.TextView
+import com.example.cppeditor.EditorView
 import com.example.cppeditor.language.FallbackSymbolSupport
 import java.util.Locale
 
@@ -83,10 +84,14 @@ class EditorAutocomplete(
             return
         }
 
+        val lineStart = text.lastIndexOf('\n', cursor - 1) + 1
+        val linePrefix = text.substring(lineStart, cursor)
         val prefix = text.substring(start, cursor)
         val docIdentifiers = extractIdentifiers(text, prefix)
-        val candidates = (lang.keywords + docIdentifiers)
-            .filter { it != prefix && it.startsWith(prefix, ignoreCase = true) }
+        val langSuggestions = lang.autocomplete.suggestions(prefix, linePrefix)
+
+        val candidates = (langSuggestions + docIdentifiers)
+            .filter { candidate -> candidate != prefix && candidate.startsWith(prefix, ignoreCase = true) }
             .distinct()
             .sortedWith(compareBy({ !it.startsWith(prefix) }, { it.lowercase(Locale.ROOT) }))
             .take(15)
