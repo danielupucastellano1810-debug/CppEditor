@@ -42,6 +42,9 @@ import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.cppeditor.QuickBarAdapter.QuickAction
+import com.example.cppeditor.language.DiagnosticSpan
+import com.example.cppeditor.language.LanguageRegistry
+import com.example.cppeditor.language.LanguageSupport
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
@@ -67,7 +70,8 @@ class MainActivity : AppCompatActivity() {
         var localFile: File?,
         var content: String,
         var modified: Boolean = false,
-        var cursorPos: Int = 0
+        var cursorPos: Int = 0,
+        val language: LanguageSupport = LanguageRegistry.forFileName(title)
     )
 
     private lateinit var drawerLayout: DrawerLayout
@@ -581,6 +585,7 @@ class MainActivity : AppCompatActivity() {
 
         suppressTabSync = true
         try {
+            editorView.setLanguageSupport(tab.language)
             editorView.setTextSilently(tab.content)
             editorView.resetUndoHistory()
             editorView.setSelection(tab.cursorPos.coerceIn(0, tab.content.length))
@@ -590,7 +595,7 @@ class MainActivity : AppCompatActivity() {
 
         activeFilePath = tab.localFile?.absolutePath
         tvActiveFile.text = tab.title
-        ivActiveFileIcon.setImageResource(R.drawable.ic_cpp)
+        ivActiveFileIcon.setImageResource(tab.language.iconRes)
         tvModifiedIndicator.visibility = if (tab.modified) View.VISIBLE else View.INVISIBLE
 
         refreshTabs()
@@ -690,7 +695,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             val icon = ImageView(this).apply {
-                setImageResource(R.drawable.ic_cpp)
+                setImageResource(tab.language.iconRes)
                 layoutParams = LinearLayout.LayoutParams((16 * density).toInt(), (16 * density).toInt())
             }
 
@@ -818,13 +823,14 @@ class MainActivity : AppCompatActivity() {
             lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".cxx") -> {
                 "#include <iostream>\n\n"
             }
+            lower.endsWith(".py") -> "#!/usr/bin/env python3\n\n"
             else -> ""
         }
     }
 
     private fun showCreateFileDialog(targetDocId: String?) {
         val input = EditText(this).apply {
-            hint = "Ej: main.cpp, utils.h o nota"
+            hint = "Ej: main.cpp, script.py o nota"
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
             setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
         }
@@ -956,10 +962,12 @@ class MainActivity : AppCompatActivity() {
                         openTabs[tabIdx] = tab.copy(
                             key = "tree:$renamedUri",
                             title = newName,
-                            uri = renamedUri
+                            uri = renamedUri,
+                            language = LanguageRegistry.forFileName(newName)
                         )
                         if (tabIdx == activeTabIndex) {
                             tvActiveFile.text = newName
+                            editorView.setLanguageSupport(openTabs[tabIdx].language)
                         }
                         refreshTabs()
                     }
@@ -1107,7 +1115,7 @@ class MainActivity : AppCompatActivity() {
         val icon = ImageView(this).apply {
             setImageResource(
                 when {
-                    !isDir -> R.drawable.ic_cpp
+                    !isDir -> LanguageRegistry.forFileName(file.name).iconRes
                     isExpanded -> R.drawable.ic_folder_open
                     else -> R.drawable.ic_folder
                 }
@@ -1216,27 +1224,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun runLocalDiagnostics() {
+        val tab = openTabs.getOrNull(activeTabIndex)
+        val lang = tab?.language ?: LanguageRegistry.forFileName(tvActiveFile.text?.toString().orEmpty())
         val content = editorView.text?.toString().orEmpty()
-        val lines = content.split('\n')
-        var braceBalance = 0
+        val spans = lang.diagnostics.analyze(content)
+
         val diagMap = HashMap<Int, Int>()
         var errors = 0
         var warnings = 0
 
-        lines.forEachIndexed { idx, line ->
-            val trimmed = line.trim()
-            braceBalance += line.count { it == '{' } - line.count { it == '}' }
-            if (trimmed.startsWith("#include") && !trimmed.contains('<') && !trimmed.contains('"')) {
-                diagMap[idx + 1] = 0xEF4444
-                errors++
-            } else if (trimmed.contains("TODO") || trimmed.contains("FIXME")) {
-                diagMap[idx + 1] = 0xF59E0B
-                warnings++
+        for (span in spans) {
+            when (span.severity) {
+                DiagnosticSpan.Severity.ERROR -> {
+                    diagMap[span.line] = 0xEF4444
+                    errors++
+                }
+                DiagnosticSpan.Severity.WARNING -> {
+                    diagMap.putIfAbsent(span.line, 0xF59E0B)
+                    warnings++
+                }
             }
-        }
-        if (braceBalance != 0 && lines.isNotEmpty()) {
-            diagMap[lines.size] = 0xEF4444
-            errors++
         }
 
         lastDiagnosticsErrors = errors
@@ -1329,10 +1336,21 @@ class MainActivity : AppCompatActivity() {
         val fileName = activeTab?.title ?: activeTab?.localFile?.name ?: "main.cpp"
         val safeFile = fileName.replace("'", "'\\''")
         val flags = currentBuildProfile.flags
+        val lang = activeTab?.language ?: LanguageRegistry.forFileName(fileName)
+        val pauseSuffix = "; rc=\$?; printf '\\n[Exit %d] Enter para cerrar...' \"\$rc\"; read -r _"
+
+        val isCppMultiCandidate = lang.id == "cpp" && !useFallbackSharedDir && countCppFiles(candidateDir) > 1
+        val runnerCmd = if (lang.id == "cpp" && !isCppMultiCandidate) {
+            lang.buildRunner?.buildCommand(fileName, termuxWorkDir, flags)
+        } else if (lang.id != "cpp") {
+            lang.buildRunner?.buildCommand(fileName, termuxWorkDir, flags)
+        } else {
+            null
+        }
+
         val projectHash = md5Hex(termuxWorkDir)
         val projectObjDir = "$TERMUX_OBJ_CACHE_DIR/$projectHash"
         val listFile = "$projectObjDir/srcs.list"
-        val pauseSuffix = "; rc=\$?; printf '\\n[Exit %d] Enter para cerrar...' \"\$rc\"; read -r _"
 
         val ansiSetup =
             "C_CC='\\033[1;36m'; C_LD='\\033[1;35m'; C_ERR='\\033[1;31m'; C_RST='\\033[0m'; "
@@ -1354,12 +1372,10 @@ class MainActivity : AppCompatActivity() {
                 "printf '\${C_LD}[LD] Vinculando ejecutable...\${C_RST}\\n'; " +
                 "\$COMPILER '\$OBJ' -o $TERMUX_EXEC_BIN && chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN"
 
-        val cppCount = if (useFallbackSharedDir) 1 else countCppFiles(candidateDir)
-
-        val compileAndRun = if (useFallbackSharedDir || cppCount <= 1) {
-            singleFileFastCmd
-        } else {
-            ansiSetup +
+        val compileAndRun = when {
+            runnerCmd != null -> runnerCmd
+            useFallbackSharedDir || !isCppMultiCandidate -> singleFileFastCmd
+            else -> ansiSetup +
                 "mkdir -p '$projectObjDir' \"\$HOME/.cache\" && " +
                 "COMPILER=\$(command -v clang++ >/dev/null 2>&1 && echo 'clang++' || echo 'g++'); " +
                 "HAS_CCACHE=\$(command -v ccache >/dev/null 2>&1 && echo 1 || echo 0); " +
@@ -1410,10 +1426,10 @@ class MainActivity : AppCompatActivity() {
         tvConsoleOutput.text = ""
         if (useFallbackSharedDir) {
             appendConsole("[INFO] Sin ruta compartida directa; usando respaldo $termuxWorkDir\n")
-        } else if (cppCount <= 1) {
-            appendConsole("[INFO] Compilación rápida (1 archivo): $termuxWorkDir\n")
-        } else {
+        } else if (isCppMultiCandidate) {
             appendConsole("[INFO] Compilación multi-archivo en: $termuxWorkDir\n")
+        } else {
+            appendConsole("[INFO] Ejecutando ${lang.displayName} en: $termuxWorkDir\n")
         }
 
         updateConsoleProfileTitle(termuxWorkDir)
@@ -1501,7 +1517,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateStatusBar() {
-        tvStatusBar.text = "Line $currentLine, Col $currentCol • UTF-8 • C++ • $lastDiagnosticsErrors errors, $lastDiagnosticsWarnings warnings"
+        val langName = openTabs.getOrNull(activeTabIndex)?.language?.displayName
+            ?: LanguageRegistry.forFileName(tvActiveFile.text?.toString().orEmpty()).displayName
+        tvStatusBar.text = "Line $currentLine, Col $currentCol • UTF-8 • $langName • $lastDiagnosticsErrors errors, $lastDiagnosticsWarnings warnings"
     }
 
     override fun onPause() {
