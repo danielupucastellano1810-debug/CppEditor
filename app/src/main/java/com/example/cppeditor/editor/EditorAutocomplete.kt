@@ -84,16 +84,23 @@ class EditorAutocomplete(
             return
         }
 
-        val lineStart = text.lastIndexOf('\n', cursor - 1) + 1
-        val linePrefix = text.substring(lineStart, cursor)
         val prefix = text.substring(start, cursor)
-        val docIdentifiers = extractIdentifiers(text, prefix)
-        val langSuggestions = lang.autocomplete.suggestions(prefix, linePrefix)
+        val docIdentifiers: List<String> = extractIdentifiers(text, prefix).toList()
+        val langSuggestions: List<String> = lang.autocomplete
+            .suggestions(text, cursor)
+            .map { item -> item.label } // Cambia a item.insertText / item.text si tu CompletionItem usa otro campo
 
-        val candidates = (langSuggestions + docIdentifiers)
-            .filter { candidate -> candidate != prefix && candidate.startsWith(prefix, ignoreCase = true) }
+        val candidates: List<String> = (langSuggestions + docIdentifiers)
+            .filter { candidate ->
+                candidate != prefix && candidate.startsWith(prefix, ignoreCase = true)
+            }
             .distinct()
-            .sortedWith(compareBy({ !it.startsWith(prefix) }, { it.lowercase(Locale.ROOT) }))
+            .sortedWith(
+                compareBy<String>(
+                    { candidate -> !candidate.startsWith(prefix) },
+                    { candidate -> candidate.lowercase(Locale.ROOT) }
+                )
+            )
             .take(15)
 
         if (candidates.isEmpty()) {
