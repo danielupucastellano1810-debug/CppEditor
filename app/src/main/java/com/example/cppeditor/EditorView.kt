@@ -20,7 +20,11 @@ import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.ViewConfiguration
+import android.widget.OverScroller
 import androidx.appcompat.widget.AppCompatEditText
+import kotlin.math.abs
 import kotlin.math.max
 
 class EditorView @JvmOverloads constructor(
@@ -117,6 +121,18 @@ class EditorView @JvmOverloads constructor(
     private var decorationGeneration = 0
 
     private val diagnosticLineColors = HashMap<Int, Int>()
+
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val minFlingVelocity = ViewConfiguration.get(context).scaledMinimumFlingVelocity
+    private val maxFlingVelocity = ViewConfiguration.get(context).scaledMaximumFlingVelocity
+    private val scroller = OverScroller(context)
+    private var velocityTracker: VelocityTracker? = null
+
+    private var downX = 0f
+    private var downY = 0f
+    private var lastPanX = 0f
+    private var isHorizontalPanning = false
+    private var touchStartedInFoldGutter = false
 
     private val clipboard: ClipboardManager
         get() = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -258,10 +274,138 @@ class EditorView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent?): Boolean {
-        if (event != null && event.action == MotionEvent.ACTION_DOWN && handleFoldMarkerTap(event.x, event.y)) {
-            return true
+        if (event == null) return super.onTouchEvent(event)
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (!scroller.isFinished) scroller.abortAnimation()
+                downX = event.x
+                downY = event.y
+                lastPanX = event.x
+                isHorizontalPanning = false
+                touchStartedInFoldGutter = event.x in 0f..foldTouchWidthPx.toFloat()
+
+                initOrResetVelocityTracker()
+                velocityTracker?.addMovement(event)
+
+                if (touchStartedInFoldGutter && handleFoldMarkerTap(event.x, event.y)) {
+                    return true
+                }
+                parent?.requestDisallowInterceptTouchEvent(false)
+                return super.onTouchEvent(event)
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                velocityTracker?.addMovement(event)
+                if (touchStartedInFoldGutter) return true
+
+                val dxFromDown = event.x - downX
+                val dyFromDown = event.y - downY
+
+                if (!isHorizontalPanning &&
+                    abs(dxFromDown) > touchSlop &&
+                    abs(dxFromDown) > abs(dyFromDown) * 1.35f
+                ) {
+                    isHorizontalPanning = true
+                    lastPanX = event.x
+                    autocomplete?.dismiss()
+                    parent?.requestDisallowInterceptTouchEvent(true)
+
+                    val cancelEvent = MotionEvent.obtain(event).apply {
+                        action = MotionEvent.ACTION_CANCEL
+                    }
+                    super.onTouchEvent(cancelEvent)
+                    cancelEvent.recycle()
+                }
+
+                if (isHorizontalPanning) {
+                    val deltaX = (event.x - lastPanX).toInt()
+                    lastPanX = event.x
+                    val maxScrollX = computeMaxScrollX()
+                    val targetX = (scrollX - deltaX).coerceIn(0, maxScrollX)
+                    scrollTo(targetX, scrollY)
+                    return true
+                }
+
+                return super.onTouchEvent(event)
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasPanning = isHorizontalPanning
+                isHorizontalPanning = false
+                touchStartedInFoldGutter = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+
+                if (wasPanning) {
+                    velocityTracker?.let { vt ->
+                        vt.addMovement(event)
+                        vt.computeCurrentVelocity(1000, maxFlingVelocity.toFloat())
+                        val vx = vt.xVelocity
+                        if (abs(vx) > minFlingVelocity) {
+                            val maxScrollX = computeMaxScrollX()
+                            scroller.fling(
+                                scrollX,
+                                scrollY,
+                                (-vx).toInt(),
+                                0,
+                                0,
+                                maxScrollX,
+                                scrollY,
+                                scrollY
+                            )
+                            postInvalidateOnAnimation()
+                        }
+                    }
+                    recycleVelocityTracker()
+                    return true
+                }
+
+                recycleVelocityTracker()
+                return super.onTouchEvent(event)
+            }
         }
+
         return super.onTouchEvent(event)
+    }
+
+    override fun computeScroll() {
+        if (scroller.computeScrollOffset()) {
+            val oldX = scrollX
+            val oldY = scrollY
+            val x = scroller.currX
+            val y = scroller.currY
+            if (x != oldX || y != oldY) {
+                scrollTo(x, y)
+            }
+            postInvalidateOnAnimation()
+        } else {
+            super.computeScroll()
+        }
+    }
+
+    private fun computeMaxScrollX(): Int {
+        val layout = layout ?: return 0
+        var maxLineWidth = 0f
+        for (i in 0 until layout.lineCount) {
+            val w = layout.getLineWidth(i)
+            if (w > maxLineWidth) maxLineWidth = w
+        }
+        val visibleWidth = (width - compoundPaddingLeft - compoundPaddingRight).coerceAtLeast(0)
+        val totalContentWidth = (maxLineWidth + textAfterGutterGapPx + dpToPx(24f)).toInt()
+        return (totalContentWidth - visibleWidth).coerceAtLeast(0)
+    }
+
+    private fun initOrResetVelocityTracker() {
+        if (velocityTracker == null) {
+            velocityTracker = VelocityTracker.obtain()
+        } else {
+            velocityTracker?.clear()
+        }
+    }
+
+    private fun recycleVelocityTracker() {
+        velocityTracker?.recycle()
+        velocityTracker = null
     }
 
     private fun handleFoldMarkerTap(x: Float, y: Float): Boolean {
@@ -876,6 +1020,8 @@ class EditorView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        if (!scroller.isFinished) scroller.abortAnimation()
+        recycleVelocityTracker()
         decorationGeneration++
         cancelPostedCallbacks()
         autocompleteHandler.removeCallbacksAndMessages(null)
@@ -894,6 +1040,8 @@ class EditorView @JvmOverloads constructor(
     fun cleanup() {
         if (isDisposed) return
         isDisposed = true
+        if (!scroller.isFinished) scroller.abortAnimation()
+        recycleVelocityTracker()
         decorationGeneration++
         cancelPostedCallbacks()
         autocompleteHandler.removeCallbacksAndMessages(null)
