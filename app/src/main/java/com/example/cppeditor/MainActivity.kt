@@ -4,19 +4,28 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.provider.Settings
 import android.text.Editable
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -32,10 +41,24 @@ import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.example.cppeditor.QuickBarAdapter.QuickAction
 import java.io.File
+import java.security.MessageDigest
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
+
+    private companion object {
+        private const val TERMUX_RUN_COMMAND_PERMISSION = "com.termux.permission.RUN_COMMAND"
+        private const val SHARED_TERMUX_DIR = "/storage/emulated/0/BraceCode"
+        private const val TERMUX_EXEC_BIN = "\$HOME/.cache/brace_app_out"
+        private const val TERMUX_OBJ_CACHE_DIR = "\$HOME/.cache/brace_obj"
+    }
+
+    private enum class BuildProfile(val label: String, val flags: String) {
+        FAST("Rápido", "-O0 -Wall"),
+        STRICT("Estricto", "-O0 -Wall -Wextra")
+    }
 
     private data class OpenTab(
         val key: String,
@@ -54,11 +77,22 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvModifiedIndicator: ImageView
     private lateinit var tvStatusBar: TextView
     private lateinit var tvTermuxStatus: TextView
+    private lateinit var viewTermuxDot: View
+    private lateinit var tvConsoleTabTitle: TextView
     private lateinit var tvConsoleOutput: TextView
     private lateinit var consoleScroll: ScrollView
     private lateinit var tvFontSize: TextView
     private lateinit var tabContainer: LinearLayout
+    private lateinit var emptyFolderState: LinearLayout
+    private lateinit var explorerScroll: ScrollView
     private lateinit var explorerContainer: LinearLayout
+    private lateinit var explorerRecycler: RecyclerView
+    private lateinit var treeExplorer: TreeExplorerController
+    private lateinit var termuxBridge: TermuxBridge
+    private lateinit var btnExplorerSettings: ImageButton
+    private lateinit var btnCloseFolder: Button
+    private lateinit var btnNewFile: ImageButton
+    private lateinit var btnNewFolder: ImageButton
     private lateinit var quickBar: RecyclerView
     private lateinit var btnCompile: ImageButton
     private lateinit var btnNewTabFile: ImageButton
@@ -66,7 +100,11 @@ class MainActivity : AppCompatActivity() {
     private val openTabs = ArrayList<OpenTab>()
     private var activeTabIndex = -1
     private var currentTreeUri: Uri? = null
-    private var selectedTreeDocId: String? = null
+    private var currentRootDir: File? = null
+    private var activeFilePath: String? = null
+    private val expandedDirs = HashSet<String>()
+
+    private var currentBuildProfile: BuildProfile = BuildProfile.FAST
     private var currentLine = 1
     private var currentCol = 1
     private var lastDiagnosticsErrors = 0
@@ -74,11 +112,24 @@ class MainActivity : AppCompatActivity() {
     private var lastConsoleCommand: String? = null
     private var isCompiling = false
     private var suppressTabSync = false
+    private var pendingTermuxAction: (() -> Unit)? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var termuxPollRunnable: Runnable? = null
     private var statusClearRunnable: Runnable? = null
     private var isDestroyedActivity = false
+
+    private val requestTermuxPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val action = pendingTermuxAction
+            pendingTermuxAction = null
+            if (granted) {
+                action?.invoke()
+            } else {
+                appendConsole("error: Permiso $TERMUX_RUN_COMMAND_PERMISSION no concedido.\n")
+                showTermuxPermissionSettingsDialog()
+            }
+        }
 
     private val openFolderLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -90,9 +141,18 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: SecurityException) {
                 }
                 currentTreeUri = uri
-                selectedTreeDocId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+                currentRootDir = null
+                activeFilePath = null
                 saveTreeUriPref(uri)
-                refreshExplorer()
+                saveRootDirPref(null)
+
+                emptyFolderState.visibility = View.GONE
+                explorerScroll.visibility = View.GONE
+                explorerRecycler.visibility = View.VISIBLE
+                btnNewFile.alpha = 1f
+                btnNewFolder.alpha = 1f
+                treeExplorer.setRootTree(uri, openTabs.getOrNull(activeTabIndex)?.uri)
+                updateConsoleProfileTitle(resolveSharedDirFromTreeUri(uri)?.absolutePath)
             }
         }
 
@@ -107,15 +167,55 @@ class MainActivity : AppCompatActivity() {
         tvModifiedIndicator = findViewById(R.id.tvModifiedIndicator)
         tvStatusBar = findViewById(R.id.tvStatusBar)
         tvTermuxStatus = findViewById(R.id.tvTermuxStatus)
+        viewTermuxDot = findViewById(R.id.viewTermuxDot)
+        tvConsoleTabTitle = findViewById(R.id.tvConsoleTabTitle)
         tvConsoleOutput = findViewById(R.id.tvConsoleOutput)
         consoleScroll = findViewById(R.id.consoleScroll)
         tvFontSize = findViewById(R.id.tvFontSize)
         tabContainer = findViewById(R.id.tabContainer)
+        emptyFolderState = findViewById(R.id.emptyFolderState)
+        explorerScroll = findViewById(R.id.explorerScroll)
         explorerContainer = findViewById(R.id.explorerContainer)
+        btnExplorerSettings = findViewById(R.id.btnExplorerSettings)
+        btnCloseFolder = findViewById(R.id.btnCloseFolder)
+        btnNewFile = findViewById(R.id.btnNewFile)
+        btnNewFolder = findViewById(R.id.btnNewFolder)
         quickBar = findViewById(R.id.quickBar)
         btnCompile = findViewById(R.id.btnCompile)
         btnNewTabFile = findViewById(R.id.btnNewTabFile)
 
+        explorerRecycler = RecyclerView(this).apply {
+            layoutParams = explorerScroll.layoutParams
+            visibility = View.GONE
+        }
+        (explorerScroll.parent as? ViewGroup)?.let { parent ->
+            val idx = parent.indexOfChild(explorerScroll)
+            if (idx >= 0) parent.addView(explorerRecycler, idx + 1)
+        }
+
+        treeExplorer = TreeExplorerController(
+            context = this,
+            recyclerView = explorerRecycler,
+            onFolderSelected = { _, _ -> Unit },
+            onFileClicked = { uri, displayName, _ ->
+                openTreeFileByUri(uri, displayName)
+                drawerLayout.closeDrawer(GravityCompat.START)
+            },
+            onEntryLongClick = { entry, isRoot, parentDocId ->
+                showEntryContextMenu(entry, isRoot, parentDocId)
+            }
+        )
+
+        termuxBridge = TermuxBridge(
+            context = this,
+            onLog = { line -> appendConsole(line) },
+            onBusyChanged = { busy ->
+                isCompiling = busy
+                btnCompile.alpha = if (busy) 0.55f else 1f
+            }
+        )
+
+        currentBuildProfile = loadBuildProfilePref()
         tvFontSize.text = String.format(Locale.US, "%.1fsp", editorView.getFontSizeSp())
 
         setupQuickBar()
@@ -124,14 +224,15 @@ class MainActivity : AppCompatActivity() {
         setupBackHandler()
 
         currentTreeUri = getSavedTreeUriPref()
-        selectedTreeDocId = currentTreeUri?.let {
-            runCatching { DocumentsContract.getTreeDocumentId(it) }.getOrNull()
+        val savedRoot = getSavedRootDirPref()
+        if (currentTreeUri == null && savedRoot != null && savedRoot.exists() && savedRoot.isDirectory) {
+            currentRootDir = savedRoot
+            expandedDirs.add(savedRoot.absolutePath)
         }
-        if (currentTreeUri != null) {
-            refreshExplorer()
-        }
+        refreshExplorer()
+        updateConsoleProfileTitle()
 
-        val initialCode = "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code\" << std::endl;\n    return 0;\n}\n"
+        val initialCode = "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code Black\" << std::endl;\n    return 0;\n}\n"
         openVirtualTab("main.cpp", initialCode)
 
         refreshTermuxStatus()
@@ -139,10 +240,53 @@ class MainActivity : AppCompatActivity() {
         updateStatusBar()
     }
 
-    private fun saveTreeUriPref(uri: Uri) {
+    private fun md5Hex(input: String): String {
+        val digest = MessageDigest.getInstance("MD5")
+            .digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun loadBuildProfilePref(): BuildProfile {
+        val saved = getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
+            .getString("build_profile", BuildProfile.FAST.name)
+        return runCatching { BuildProfile.valueOf(saved ?: BuildProfile.FAST.name) }
+            .getOrDefault(BuildProfile.FAST)
+    }
+
+    private fun saveBuildProfilePref(profile: BuildProfile) {
         getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
             .edit()
-            .putString("tree_uri", uri.toString())
+            .putString("build_profile", profile.name)
+            .apply()
+    }
+
+    private fun toggleBuildProfile() {
+        currentBuildProfile = if (currentBuildProfile == BuildProfile.FAST) {
+            BuildProfile.STRICT
+        } else {
+            BuildProfile.FAST
+        }
+        saveBuildProfilePref(currentBuildProfile)
+        updateConsoleProfileTitle()
+        Toast.makeText(
+            this,
+            "Perfil: ${currentBuildProfile.label} (${currentBuildProfile.flags})",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun updateConsoleProfileTitle(workDir: String? = null) {
+        val dir = workDir
+            ?: resolveSharedDirFromTreeUri(currentTreeUri)?.absolutePath
+            ?: currentRootDir?.absolutePath
+            ?: SHARED_TERMUX_DIR
+        tvConsoleTabTitle.text = "termux [${currentBuildProfile.label}]: $dir $"
+    }
+
+    private fun saveTreeUriPref(uri: Uri?) {
+        getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("tree_uri", uri?.toString())
             .apply()
     }
 
@@ -152,16 +296,29 @@ class MainActivity : AppCompatActivity() {
         return raw?.let { Uri.parse(it) }
     }
 
+    private fun saveRootDirPref(path: String?) {
+        getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("root_dir_path", path)
+            .apply()
+    }
+
+    private fun getSavedRootDirPref(): File? {
+        val path = getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
+            .getString("root_dir_path", null)
+        return path?.let { File(it) }
+    }
+
     private fun setupQuickBar() {
         val items = listOf(
-            QuickAction("Tab", "TAB"),
-            QuickAction("←", "LEFT"),
-            QuickAction("↶", "UNDO"),
-            QuickAction("↷", "REDO"),
-            QuickAction("⧉", "DUP"),
-            QuickAction("↑", "UP"),
-            QuickAction("↓", "DOWN"),
-            QuickAction("{}", "BRACE")
+            QuickAction("TAB", "Tab"),
+            QuickAction("LEFT", "←"),
+            QuickAction("UNDO", "↶"),
+            QuickAction("REDO", "↷"),
+            QuickAction("DUP", "⧉"),
+            QuickAction("UP", "↑"),
+            QuickAction("DOWN", "↓"),
+            QuickAction("BRACE", "{}")
         )
         quickBar.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         quickBar.adapter = QuickBarAdapter(items) { action ->
@@ -222,6 +379,11 @@ class MainActivity : AppCompatActivity() {
             drawerLayout.openDrawer(GravityCompat.END)
         }
 
+        tvConsoleTabTitle.setOnLongClickListener {
+            toggleBuildProfile()
+            true
+        }
+
         findViewById<ImageButton>(R.id.btnSearchTop).setOnClickListener {
             showSearchDialog()
         }
@@ -235,19 +397,45 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnNewTabFile.setOnClickListener {
-            showCreateFileDialog()
+            showCreateFileDialog(targetDocId = null)
         }
 
         findViewById<Button>(R.id.btnOpen).setOnClickListener {
             openFolderLauncher.launch(currentTreeUri)
         }
 
-        findViewById<Button>(R.id.btnNewFile).setOnClickListener {
-            showCreateFileDialog()
+        btnNewFile.setOnClickListener {
+            if (currentTreeUri == null && currentRootDir == null) {
+                Toast.makeText(this, "Abre una carpeta primero", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            showCreateFileDialog(targetDocId = null)
         }
 
-        findViewById<Button>(R.id.btnNewFolder).setOnClickListener {
-            showCreateFolderDialog()
+        btnNewFolder.setOnClickListener {
+            if (currentTreeUri == null && currentRootDir == null) {
+                Toast.makeText(this, "Abre una carpeta primero", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            showCreateFolderDialog(targetDocId = null)
+        }
+
+        btnExplorerSettings.setOnClickListener {
+            if (currentTreeUri != null) {
+                treeExplorer.invalidate(docId = null, reloadIfExpanded = true)
+                Toast.makeText(this, "Explorador actualizado", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        btnCloseFolder.setOnClickListener {
+            currentTreeUri = null
+            currentRootDir = null
+            expandedDirs.clear()
+            saveTreeUriPref(null)
+            saveRootDirPref(null)
+            treeExplorer.setRootTree(null)
+            refreshExplorer()
+            updateConsoleProfileTitle(SHARED_TERMUX_DIR)
         }
 
         findViewById<Button>(R.id.btnInstallTermux).setOnClickListener {
@@ -262,16 +450,6 @@ class MainActivity : AppCompatActivity() {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("ConsoleOutput", tvConsoleOutput.text))
             Toast.makeText(this, "Salida copiada", Toast.LENGTH_SHORT).show()
-        }
-
-        findViewById<ImageButton>(R.id.btnRetryLast).setOnClickListener {
-            val cmd = lastConsoleCommand
-            if (cmd.isNullOrBlank()) {
-                compileActiveProject()
-            } else {
-                appendConsole("$ $cmd\n")
-                runTermuxCommand(cmd)
-            }
         }
 
         findViewById<Button>(R.id.btnFontMinus).setOnClickListener {
@@ -295,6 +473,38 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    private fun ensureTermuxPermission(onGranted: () -> Unit) {
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            TERMUX_RUN_COMMAND_PERMISSION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (granted) {
+            onGranted()
+            return
+        }
+
+        pendingTermuxAction = onGranted
+        requestTermuxPermissionLauncher.launch(TERMUX_RUN_COMMAND_PERMISSION)
+    }
+
+    private fun showTermuxPermissionSettingsDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Permiso de Termux requerido")
+            .setMessage(
+                "Activa el permiso de Termux en Ajustes de la app y asegúrate de tener " +
+                    "allow-external-apps = true en ~/.termux/termux.properties."
+            )
+            .setPositiveButton("Abrir ajustes") { _, _ ->
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", packageName, null)
+                }
+                startActivity(intent)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun openVirtualTab(title: String, content: String) {
@@ -378,11 +588,17 @@ class MainActivity : AppCompatActivity() {
             suppressTabSync = false
         }
 
-        tvActiveFile.text = "Workspace"
+        activeFilePath = tab.localFile?.absolutePath
+        tvActiveFile.text = tab.title
         ivActiveFileIcon.setImageResource(R.drawable.ic_cpp)
         tvModifiedIndicator.visibility = if (tab.modified) View.VISIBLE else View.INVISIBLE
 
         refreshTabs()
+        if (currentTreeUri != null) {
+            treeExplorer.setActiveFileUri(tab.uri)
+        } else if (currentRootDir != null) {
+            refreshExplorer()
+        }
         runLocalDiagnostics()
         updateStatusBar()
     }
@@ -415,6 +631,28 @@ class MainActivity : AppCompatActivity() {
         switchToTab(nextIndex)
     }
 
+    private fun closeTabsMatchingUriPrefix(uriStr: String) {
+        val indicesToRemove = openTabs.mapIndexedNotNull { idx, tab ->
+            val tUri = tab.uri?.toString() ?: return@mapIndexedNotNull null
+            if (tUri == uriStr || tUri.startsWith("$uriStr/")) idx else null
+        }.sortedDescending()
+
+        if (indicesToRemove.isEmpty()) return
+
+        for (idx in indicesToRemove) {
+            openTabs.removeAt(idx)
+        }
+
+        if (openTabs.isEmpty()) {
+            activeTabIndex = -1
+            openVirtualTab("main.cpp", "")
+            return
+        }
+        val nextIndex = activeTabIndex.coerceIn(0, openTabs.lastIndex)
+        activeTabIndex = -1
+        switchToTab(nextIndex)
+    }
+
     private fun refreshTabs() {
         tabContainer.removeAllViews()
         val density = resources.displayMetrics.density
@@ -422,22 +660,32 @@ class MainActivity : AppCompatActivity() {
         openTabs.forEachIndexed { index, tab ->
             val isActive = index == activeTabIndex
 
+            val wrapper = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    if (isActive) (37 * density).toInt() else (34 * density).toInt()
+                ).apply {
+                    rightMargin = (4 * density).toInt()
+                    if (!isActive) {
+                        bottomMargin = (1 * density).toInt()
+                    }
+                }
+            }
+
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(
                     (12 * density).toInt(),
-                    (6 * density).toInt(),
+                    if (isActive) (9 * density).toInt() else (8 * density).toInt(),
                     (10 * density).toInt(),
-                    (6 * density).toInt()
+                    (7 * density).toInt()
                 )
-                setBackgroundResource(if (isActive) R.drawable.bg_tab_active else R.drawable.bg_tab_inactive)
-                layoutParams = LinearLayout.LayoutParams(
+                setBackgroundResource(if (isActive) R.drawable.bg_tab_active_top else R.drawable.bg_tab_inactive)
+                layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
-                ).apply {
-                    rightMargin = (4 * density).toInt()
-                }
+                )
                 setOnClickListener { switchToTab(index) }
             }
 
@@ -469,7 +717,29 @@ class MainActivity : AppCompatActivity() {
             item.addView(icon)
             item.addView(title)
             item.addView(closeBtn)
-            tabContainer.addView(item)
+            wrapper.addView(item)
+
+            if (isActive) {
+                val indicator = View(this).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        setColor(0xFF2E9BFF.toInt())
+                        cornerRadius = 2 * density
+                    }
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        (2 * density).toInt().coerceAtLeast(2)
+                    ).apply {
+                        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                        topMargin = (1 * density).toInt()
+                        leftMargin = (6 * density).toInt()
+                        rightMargin = (6 * density).toInt()
+                    }
+                }
+                wrapper.addView(indicator)
+            }
+
+            tabContainer.addView(wrapper)
         }
     }
 
@@ -479,48 +749,66 @@ class MainActivity : AppCompatActivity() {
         val content = editorView.text?.toString() ?: ""
         tab.content = content
 
-        val safUri = tab.uri
-        if (safUri != null) {
+        val tabUri = tab.uri
+        if (tabUri != null) {
             runCatching {
-                contentResolver.openOutputStream(safUri, "wt")?.use { out ->
-                    out.write(content.toByteArray(Charsets.UTF_8))
-                } ?: error("No se pudo abrir el archivo")
+                contentResolver.openOutputStream(tabUri, "wt")?.bufferedWriter()?.use {
+                    it.write(content)
+                } ?: error("No se pudo abrir flujo de escritura")
                 tab.modified = false
                 tvModifiedIndicator.visibility = View.INVISIBLE
                 refreshTabs()
                 Toast.makeText(this, "Guardado: ${tab.title}", Toast.LENGTH_SHORT).show()
             }.onFailure {
-                Toast.makeText(this, "Error al guardar", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Error al guardar en carpeta", Toast.LENGTH_SHORT).show()
             }
             return
         }
 
-        val localFile = tab.localFile
-        if (localFile != null) {
-            runCatching {
-                localFile.parentFile?.mkdirs()
-                localFile.writeText(content)
-                tab.modified = false
-                tvModifiedIndicator.visibility = View.INVISIBLE
-                refreshTabs()
-                Toast.makeText(this, "Guardado: ${localFile.name}", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(this, "Error al guardar", Toast.LENGTH_SHORT).show()
-            }
-        } else {
-            val dir = File(filesDir, "workspace").apply { mkdirs() }
-            val target = File(dir, tab.title)
-            runCatching {
-                target.writeText(content)
-                tab.localFile = target
-                tab.modified = false
-                tvModifiedIndicator.visibility = View.INVISIBLE
-                refreshTabs()
-                Toast.makeText(this, "Guardado en workspace/${target.name}", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(this, "Error al guardar", Toast.LENGTH_SHORT).show()
-            }
+        val target = tab.localFile ?: run {
+            val dir = (currentRootDir ?: File(filesDir, "workspace")).apply { mkdirs() }
+            File(dir, tab.title)
         }
+
+        runCatching {
+            target.parentFile?.mkdirs()
+            target.writeText(content)
+            tab.localFile = target
+            tab.modified = false
+            activeFilePath = target.absolutePath
+            tvModifiedIndicator.visibility = View.INVISIBLE
+            refreshTabs()
+            if (currentRootDir != null) {
+                refreshExplorer()
+            }
+            Toast.makeText(this, "Guardado: ${target.name}", Toast.LENGTH_SHORT).show()
+        }.onFailure {
+            Toast.makeText(this, "Error al guardar", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showEntryContextMenu(
+        entry: TreeExplorerController.Entry,
+        isRoot: Boolean,
+        parentDocId: String?
+    ) {
+        val options = when {
+            entry.isDirectory && isRoot -> arrayOf("Nuevo archivo", "Nueva carpeta")
+            entry.isDirectory -> arrayOf("Nuevo archivo", "Nueva carpeta", "Renombrar", "Borrar")
+            else -> arrayOf("Renombrar", "Borrar")
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(entry.name)
+            .setItems(options) { _, which ->
+                when (options[which]) {
+                    "Nuevo archivo" -> showCreateFileDialog(targetDocId = entry.docId)
+                    "Nueva carpeta" -> showCreateFolderDialog(targetDocId = entry.docId)
+                    "Renombrar" -> showRenameEntryDialog(entry, parentDocId)
+                    "Borrar" -> confirmDeleteEntry(entry, isRoot, parentDocId)
+                }
+            }
+            .show()
     }
 
     private fun initialTemplateForName(fileName: String): String {
@@ -534,26 +822,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun createSafFile(parentDocId: String, fileName: String): Uri? {
-        val treeUri = currentTreeUri ?: return null
-        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
-        val docUri = DocumentsContract.createDocument(
-            contentResolver,
-            parentUri,
-            "application/octet-stream",
-            fileName
-        ) ?: return null
-
-        val template = initialTemplateForName(fileName)
-        if (template.isNotEmpty()) {
-            contentResolver.openOutputStream(docUri, "wt")?.use { out ->
-                out.write(template.toByteArray(Charsets.UTF_8))
-            }
-        }
-        return docUri
-    }
-
-    private fun showCreateFileDialog() {
+    private fun showCreateFileDialog(targetDocId: String?) {
         val input = EditText(this).apply {
             hint = "Ej: main.cpp, utils.h o nota"
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
@@ -566,36 +835,53 @@ class MainActivity : AppCompatActivity() {
                 val fileName = input.text?.toString()?.trim().orEmpty()
                 if (fileName.isEmpty()) return@setPositiveButton
 
-                val treeUri = currentTreeUri
-                val parentDocId = selectedTreeDocId ?: treeUri?.let {
-                    runCatching { DocumentsContract.getTreeDocumentId(it) }.getOrNull()
-                }
+                val initial = initialTemplateForName(fileName)
 
-                if (treeUri != null && parentDocId != null) {
+                val treeUri = currentTreeUri
+                if (treeUri != null) {
+                    val parentDocId = targetDocId
+                        ?: treeExplorer.rootDocumentId()
+                        ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+                        ?: return@setPositiveButton
+                    val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
                     val createdUri = runCatching {
-                        createSafFile(parentDocId, fileName)
+                        DocumentsContract.createDocument(
+                            contentResolver,
+                            parentUri,
+                            "application/octet-stream",
+                            fileName
+                        )
                     }.getOrNull()
+
                     if (createdUri != null) {
+                        if (initial.isNotEmpty()) {
+                            runCatching {
+                                contentResolver.openOutputStream(createdUri, "wt")?.bufferedWriter()?.use {
+                                    it.write(initial)
+                                }
+                            }
+                        }
+                        treeExplorer.expandAndInvalidate(parentDocId)
                         openTreeFileByUri(createdUri, fileName)
-                        refreshExplorer()
                     } else {
                         Toast.makeText(this, "No se pudo crear el archivo", Toast.LENGTH_SHORT).show()
                     }
-                } else {
-                    val dir = File(filesDir, "workspace").apply { mkdirs() }
-                    val file = File(dir, fileName)
-                    if (!file.exists()) {
-                        file.writeText(initialTemplateForName(fileName))
-                    }
-                    openLocalFileTab(file)
-                    refreshExplorer()
+                    return@setPositiveButton
                 }
+
+                val dir = (currentRootDir ?: File(filesDir, "workspace")).apply { mkdirs() }
+                val file = File(dir, fileName)
+                if (!file.exists()) {
+                    file.writeText(initial)
+                }
+                openLocalFileTab(file)
+                refreshExplorer()
             }
             .setNegativeButton("Cancelar", null)
             .show()
     }
 
-    private fun showCreateFolderDialog() {
+    private fun showCreateFolderDialog(targetDocId: String?) {
         val input = EditText(this).apply {
             hint = "src"
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
@@ -607,26 +893,108 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Crear") { _, _ ->
                 val name = input.text?.toString()?.trim().orEmpty()
                 if (name.isEmpty()) return@setPositiveButton
+
                 val treeUri = currentTreeUri
-                val parentDocId = selectedTreeDocId ?: treeUri?.let {
-                    runCatching { DocumentsContract.getTreeDocumentId(it) }.getOrNull()
-                }
-                if (treeUri != null && parentDocId != null) {
+                if (treeUri != null) {
+                    val parentDocId = targetDocId
+                        ?: treeExplorer.rootDocumentId()
+                        ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+                        ?: return@setPositiveButton
                     val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
-                    runCatching {
+                    val createdDirUri = runCatching {
                         DocumentsContract.createDocument(
                             contentResolver,
                             parentUri,
                             DocumentsContract.Document.MIME_TYPE_DIR,
                             name
                         )
-                    }.onFailure {
+                    }.getOrNull()
+
+                    if (createdDirUri != null) {
+                        treeExplorer.expandAndInvalidate(parentDocId)
+                    } else {
                         Toast.makeText(this, "No se pudo crear la carpeta", Toast.LENGTH_SHORT).show()
                     }
-                } else {
-                    File(filesDir, "workspace/$name").mkdirs()
+                    return@setPositiveButton
                 }
+
+                val root = (currentRootDir ?: File(filesDir, "workspace")).apply { mkdirs() }
+                val newDir = File(root, name).apply { mkdirs() }
+                expandedDirs.add(root.absolutePath)
+                expandedDirs.add(newDir.absolutePath)
                 refreshExplorer()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun showRenameEntryDialog(
+        entry: TreeExplorerController.Entry,
+        parentDocId: String?
+    ) {
+        val input = EditText(this).apply {
+            setText(entry.name)
+            setSelection(entry.name.length)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Renombrar")
+            .setView(input)
+            .setPositiveButton("Renombrar") { _, _ ->
+                val newName = input.text?.toString()?.trim().orEmpty()
+                if (newName.isEmpty() || newName == entry.name) return@setPositiveButton
+
+                val renamedUri = runCatching {
+                    DocumentsContract.renameDocument(contentResolver, entry.uri, newName)
+                }.getOrNull()
+
+                if (renamedUri != null) {
+                    val oldKey = "tree:${entry.uri}"
+                    val tabIdx = openTabs.indexOfFirst { it.key == oldKey }
+                    if (tabIdx != -1) {
+                        val tab = openTabs[tabIdx]
+                        openTabs[tabIdx] = tab.copy(
+                            key = "tree:$renamedUri",
+                            title = newName,
+                            uri = renamedUri
+                        )
+                        if (tabIdx == activeTabIndex) {
+                            tvActiveFile.text = newName
+                        }
+                        refreshTabs()
+                    }
+                    treeExplorer.invalidate(parentDocId ?: treeExplorer.rootDocumentId(), reloadIfExpanded = true)
+                    Toast.makeText(this, "Renombrado a $newName", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "No se pudo renombrar", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun confirmDeleteEntry(
+        entry: TreeExplorerController.Entry,
+        isRoot: Boolean,
+        parentDocId: String?
+    ) {
+        if (isRoot) return
+        val kind = if (entry.isDirectory) "la carpeta" else "el archivo"
+        AlertDialog.Builder(this)
+            .setTitle("Borrar")
+            .setMessage("¿Borrar $kind \"${entry.name}\"?")
+            .setPositiveButton("Borrar") { _, _ ->
+                val deleted = runCatching {
+                    DocumentsContract.deleteDocument(contentResolver, entry.uri)
+                }.getOrDefault(false)
+
+                if (deleted) {
+                    closeTabsMatchingUriPrefix(entry.uri.toString())
+                    treeExplorer.evictAfterDelete(entry.docId, parentDocId)
+                    Toast.makeText(this, "Borrado: ${entry.name}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "No se pudo borrar", Toast.LENGTH_SHORT).show()
+                }
             }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -634,33 +1002,176 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshExplorer() {
         explorerContainer.removeAllViews()
+
+        val treeUri = currentTreeUri
+        if (treeUri != null) {
+            emptyFolderState.visibility = View.GONE
+            explorerScroll.visibility = View.GONE
+            explorerRecycler.visibility = View.VISIBLE
+            btnNewFile.alpha = 1f
+            btnNewFolder.alpha = 1f
+            treeExplorer.setRootTree(treeUri, openTabs.getOrNull(activeTabIndex)?.uri)
+            return
+        }
+
+        explorerRecycler.visibility = View.GONE
+
+        val root = currentRootDir
+        if (root == null || !root.exists() || !root.isDirectory) {
+            emptyFolderState.visibility = View.VISIBLE
+            explorerScroll.visibility = View.GONE
+            btnNewFile.alpha = 0.45f
+            btnNewFolder.alpha = 0.45f
+            return
+        }
+
+        emptyFolderState.visibility = View.GONE
+        explorerScroll.visibility = View.VISIBLE
+        btnNewFile.alpha = 1f
+        btnNewFolder.alpha = 1f
+        saveRootDirPref(root.absolutePath)
+
+        addExplorerNode(root, depth = 0, isRoot = true)
+    }
+
+    private fun addExplorerNode(file: File, depth: Int, isRoot: Boolean) {
         val density = resources.displayMetrics.density
-        val workspaceDir = File(filesDir, "workspace")
-        if (!workspaceDir.exists()) return
+        val isDir = file.isDirectory
+        val isExpanded = isDir && expandedDirs.contains(file.absolutePath)
+        val isSelected = !isDir && file.absolutePath == activeFilePath
 
-        val files = workspaceDir.listFiles()
-            ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
-            ?: emptyList()
+        val baseStartDp = 8
+        val stepDp = 14
+        val chevronSizeDp = 14
+        val rowHeightPx = (34 * density).toInt()
 
-        files.forEach { file ->
-            val tv = TextView(this).apply {
-                text = if (file.isDirectory) "📁 ${file.name}" else "📄 ${file.name}"
-                textSize = 12f
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-                setPadding(
-                    (8 * density).toInt(),
-                    (7 * density).toInt(),
-                    (8 * density).toInt(),
-                    (7 * density).toInt()
-                )
-                setOnClickListener {
-                    if (!file.isDirectory) {
-                        openLocalFileTab(file)
-                        drawerLayout.closeDrawer(GravityCompat.START)
-                    }
+        val rowFrame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                rowHeightPx
+            )
+            if (isSelected) {
+                setBackgroundResource(R.drawable.bg_explorer_item_selected)
+            } else {
+                setBackgroundResource(0)
+            }
+        }
+
+        val guideColor = ContextCompat.getColor(this, R.color.tree_guide)
+        val guideWidthPx = (1 * density).toInt().coerceAtLeast(1)
+        for (i in 0 until depth) {
+            val guideX = ((baseStartDp + i * stepDp + chevronSizeDp / 2) * density).toInt()
+            val guideLine = View(this).apply {
+                setBackgroundColor(guideColor)
+                layoutParams = FrameLayout.LayoutParams(
+                    guideWidthPx,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ).apply {
+                    marginStart = guideX
                 }
             }
-            explorerContainer.addView(tv)
+            rowFrame.addView(guideLine)
+        }
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(
+                ((baseStartDp + depth * stepDp) * density).toInt(),
+                0,
+                (10 * density).toInt(),
+                0
+            )
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        val chevron = ImageView(this).apply {
+            if (isDir) {
+                setImageResource(
+                    if (isExpanded) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right
+                )
+                visibility = View.VISIBLE
+            } else {
+                visibility = View.INVISIBLE
+            }
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            layoutParams = LinearLayout.LayoutParams(
+                (chevronSizeDp * density).toInt(),
+                (chevronSizeDp * density).toInt()
+            )
+        }
+
+        val icon = ImageView(this).apply {
+            setImageResource(
+                when {
+                    !isDir -> R.drawable.ic_cpp
+                    isExpanded -> R.drawable.ic_folder_open
+                    else -> R.drawable.ic_folder
+                }
+            )
+            val sizeDp = if (isDir) 17 else 15
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                (sizeDp * density).toInt(),
+                (sizeDp * density).toInt()
+            ).apply {
+                marginStart = (3 * density).toInt()
+            }
+        }
+
+        val label = TextView(this).apply {
+            text = if (isRoot) file.name.uppercase(Locale.getDefault()) else file.name
+            textSize = 12.5f
+            maxLines = 1
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+            setTypeface(
+                typeface,
+                if (isRoot || isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+            )
+            setTextColor(
+                ContextCompat.getColor(
+                    this@MainActivity,
+                    if (isSelected || isRoot) R.color.text_primary else R.color.text_secondary
+                )
+            )
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = (8 * density).toInt()
+            }
+        }
+
+        row.addView(chevron)
+        row.addView(icon)
+        row.addView(label)
+        rowFrame.addView(row)
+
+        rowFrame.setOnClickListener {
+            if (isDir) {
+                if (expandedDirs.contains(file.absolutePath)) {
+                    expandedDirs.remove(file.absolutePath)
+                } else {
+                    expandedDirs.add(file.absolutePath)
+                }
+                refreshExplorer()
+            } else {
+                activeFilePath = file.absolutePath
+                openLocalFileTab(file)
+                drawerLayout.closeDrawer(GravityCompat.START)
+            }
+        }
+
+        explorerContainer.addView(rowFrame)
+
+        if (isDir && isExpanded) {
+            val children = file.listFiles()
+                ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase(Locale.getDefault()) }))
+                ?: emptyList()
+            children.forEach { child ->
+                addExplorerNode(child, depth = depth + 1, isRoot = false)
+            }
         }
     }
 
@@ -734,59 +1245,203 @@ class MainActivity : AppCompatActivity() {
         updateStatusBar()
     }
 
+    private fun resolveSharedDirFromTreeUri(treeUri: Uri?): File? {
+        if (treeUri == null) return null
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return null
+        return resolveStoragePathFromDocId(docId)
+    }
+
+    private fun resolveSharedDirFromDocumentUri(docUri: Uri?): File? {
+        if (docUri == null) return null
+        val docId = runCatching { DocumentsContract.getDocumentId(docUri) }.getOrNull() ?: return null
+        val resolved = resolveStoragePathFromDocId(docId) ?: return null
+        return if (resolved.isDirectory) resolved else resolved.parentFile
+    }
+
+    private fun resolveStoragePathFromDocId(docId: String): File? {
+        val parts = docId.split(":", limit = 2)
+        if (parts.size != 2) return null
+        val volume = parts[0]
+        val relPath = parts[1].trim('/')
+
+        val baseDir = when {
+            volume.equals("primary", ignoreCase = true) -> File("/storage/emulated/0")
+            volume.isNotBlank() -> File("/storage/$volume")
+            else -> return null
+        }
+        return if (relPath.isEmpty()) baseDir else File(baseDir, relPath)
+    }
+
+    private fun isPrivateAppDirectory(path: String): Boolean {
+        return path.startsWith("/data/user/0/$packageName") ||
+            path.startsWith("/data/data/$packageName")
+    }
+
+    private fun countCppFiles(dir: File?): Int {
+        if (dir == null || !dir.exists() || !dir.isDirectory) return 0
+        var count = 0
+        val stack = ArrayDeque<File>()
+        stack.add(dir)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeFirst()
+            val children = current.listFiles() ?: continue
+            for (child in children) {
+                if (child.name.startsWith(".") || child.name == "\$HOME") continue
+                if (child.isDirectory) {
+                    stack.add(child)
+                } else if (child.extension.equals("cpp", ignoreCase = true)) {
+                    count++
+                    if (count > 1) return count
+                }
+            }
+        }
+        return count
+    }
+
     private fun compileActiveProject() {
-        if (isCompiling) return
-        saveActiveTab()
+        if (isCompiling || termuxBridge.isBusy()) return
 
         val activeTab = openTabs.getOrNull(activeTabIndex)
-        val targetFile = activeTab?.localFile ?: File(filesDir, "workspace/${activeTab?.title ?: "main.cpp"}")
-        val parentPath = targetFile.parentFile?.absolutePath ?: File(filesDir, "workspace").absolutePath
-        val cmd = "cd \"$parentPath\" && g++ -std=c++17 -Wall -Wextra \"${targetFile.name}\" -o app_out && ./app_out"
+        if (activeTab?.modified == true) {
+            saveActiveTab()
+        }
 
+        val privateBase = File(filesDir, "workspace")
+
+        val candidateDir: File? = when {
+            activeTab?.localFile != null -> activeTab.localFile?.parentFile
+            activeTab?.uri != null -> resolveSharedDirFromDocumentUri(activeTab.uri)
+                ?: resolveSharedDirFromTreeUri(currentTreeUri)
+            currentTreeUri != null -> resolveSharedDirFromTreeUri(currentTreeUri)
+            currentRootDir != null -> currentRootDir
+            else -> null
+        }
+
+        val candidatePath = candidateDir?.absolutePath
+        val useFallbackSharedDir = candidatePath == null || isPrivateAppDirectory(candidatePath)
+
+        val termuxWorkDir: String = if (useFallbackSharedDir || candidatePath == null) {
+            SHARED_TERMUX_DIR
+        } else {
+            candidatePath
+        }
+
+        val fileName = activeTab?.title ?: activeTab?.localFile?.name ?: "main.cpp"
+        val safeFile = fileName.replace("'", "'\\''")
+        val flags = currentBuildProfile.flags
+        val projectHash = md5Hex(termuxWorkDir)
+        val projectObjDir = "$TERMUX_OBJ_CACHE_DIR/$projectHash"
+        val listFile = "$projectObjDir/srcs.list"
+        val pauseSuffix = "; rc=\$?; printf '\\n[Exit %d] Enter para cerrar...' \"\$rc\"; read -r _"
+
+        val ansiSetup =
+            "C_CC='\\033[1;36m'; C_LD='\\033[1;35m'; C_ERR='\\033[1;31m'; C_RST='\\033[0m'; "
+
+        val singleFileFastCmd =
+            ansiSetup +
+                "mkdir -p '$projectObjDir' \"\$HOME/.cache\" && " +
+                "COMPILER=\$(command -v clang++ >/dev/null 2>&1 && echo 'clang++' || echo 'g++'); " +
+                "OBJ='$projectObjDir/${md5Hex(fileName)}.o'; " +
+                "if [ ! -f \"\$OBJ\" ] || [ '$safeFile' -nt \"\$OBJ\" ]; then " +
+                "  printf '\${C_CC}[CC] %s\${C_RST}\\n' '$safeFile'; " +
+                "  if command -v ccache >/dev/null 2>&1; then " +
+                "    CCACHE_TEMPDIR=\"\$HOME/.cache/ccache_tmp\" CCACHE_SLOPPINESS=time_macros,file_macro,include_file_mtime " +
+                "    ccache \$COMPILER -std=c++17 $flags -I. -c '$safeFile' -o '\$OBJ' || exit 1; " +
+                "  else " +
+                "    \$COMPILER -std=c++17 $flags -I. -c '$safeFile' -o '\$OBJ' || exit 1; " +
+                "  fi; " +
+                "fi; " +
+                "printf '\${C_LD}[LD] Vinculando ejecutable...\${C_RST}\\n'; " +
+                "\$COMPILER '\$OBJ' -o $TERMUX_EXEC_BIN && chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN"
+
+        val cppCount = if (useFallbackSharedDir) 1 else countCppFiles(candidateDir)
+
+        val compileAndRun = if (useFallbackSharedDir || cppCount <= 1) {
+            singleFileFastCmd
+        } else {
+            ansiSetup +
+                "mkdir -p '$projectObjDir' \"\$HOME/.cache\" && " +
+                "COMPILER=\$(command -v clang++ >/dev/null 2>&1 && echo 'clang++' || echo 'g++'); " +
+                "HAS_CCACHE=\$(command -v ccache >/dev/null 2>&1 && echo 1 || echo 0); " +
+                "INC='-I.'; [ -d include ] && INC=\"\$INC -Iinclude\"; " +
+                "find . -type f -name '*.cpp' ! -path '*/.*' ! -path './\$HOME*' > '$listFile' && " +
+                "OBJS=''; FAILED=0; FOUND=0; " +
+                "while IFS= read -r SRC; do " +
+                "  [ -z \"\$SRC\" ] && continue; " +
+                "  FOUND=1; " +
+                "  REL=\${SRC#./}; " +
+                "  SAFE_NAME=\$(printf '%s' \"\$REL\" | tr '/ ' '__'); " +
+                "  OBJ='$projectObjDir/'\"\$SAFE_NAME\".o; " +
+                "  if [ ! -f \"\$OBJ\" ] || [ \"\$SRC\" -nt \"\$OBJ\" ]; then " +
+                "    printf '\${C_CC}[CC] %s\${C_RST}\\n' \"\$REL\"; " +
+                "    if [ \"\$HAS_CCACHE\" -eq 1 ]; then " +
+                "      CCACHE_TEMPDIR=\"\$HOME/.cache/ccache_tmp\" CCACHE_SLOPPINESS=time_macros,file_macro,include_file_mtime " +
+                "      ccache \$COMPILER -std=c++17 $flags \$INC -c \"\$SRC\" -o \"\$OBJ\" || { FAILED=1; break; }; " +
+                "    else " +
+                "      \$COMPILER -std=c++17 $flags \$INC -c \"\$SRC\" -o \"\$OBJ\" || { FAILED=1; break; }; " +
+                "    fi; " +
+                "  fi; " +
+                "  OBJS=\"\$OBJS '\$OBJ'\"; " +
+                "done < '$listFile'; " +
+                "if [ \"\$FAILED\" -eq 0 ] && [ \"\$FOUND\" -eq 1 ]; then " +
+                "  printf '\${C_LD}[LD] Vinculando ejecutable...\${C_RST}\\n'; " +
+                "  eval \"\$COMPILER \$OBJS -o $TERMUX_EXEC_BIN\" && " +
+                "  chmod +x $TERMUX_EXEC_BIN && $TERMUX_EXEC_BIN; " +
+                "elif [ \"\$FAILED\" -eq 0 ]; then " +
+                "  printf '\${C_ERR}[ERROR] No se encontraron archivos .cpp en %s\${C_RST}\\n' \"\$PWD\"; " +
+                "fi"
+        }
+
+        val cmd = if (useFallbackSharedDir) {
+            val targetFile = activeTab?.localFile ?: File(privateBase, fileName)
+            val codeContent = activeTab?.content ?: runCatching { targetFile.readText() }.getOrDefault("")
+            val b64Code = Base64.encodeToString(
+                codeContent.toByteArray(Charsets.UTF_8),
+                Base64.NO_WRAP
+            )
+            "mkdir -p '$termuxWorkDir' && " +
+                "mkdir -p \"\$(dirname '$safeFile')\" && " +
+                "printf '%s' '$b64Code' | base64 -d > '$safeFile' && " +
+                compileAndRun + pauseSuffix
+        } else {
+            compileAndRun + pauseSuffix
+        }
+
+        tvConsoleOutput.text = ""
+        if (useFallbackSharedDir) {
+            appendConsole("[INFO] Sin ruta compartida directa; usando respaldo $termuxWorkDir\n")
+        } else if (cppCount <= 1) {
+            appendConsole("[INFO] Compilación rápida (1 archivo): $termuxWorkDir\n")
+        } else {
+            appendConsole("[INFO] Compilación multi-archivo en: $termuxWorkDir\n")
+        }
+
+        updateConsoleProfileTitle(termuxWorkDir)
         lastConsoleCommand = cmd
-        isCompiling = true
-        appendConsole("$ $cmd\n")
-        runTermuxCommand(cmd)
+        appendConsole("$ cd '$termuxWorkDir' && clear && printf '\\033[3J' && $cmd\n")
+
         drawerLayout.openDrawer(GravityCompat.END)
+        ensureTermuxPermission {
+            termuxBridge.runCommand(
+                command = cmd,
+                workDir = termuxWorkDir,
+                bringToFront = true,
+                clearScreen = true
+            )
+        }
     }
 
-    private fun runTermuxCommand(command: String) {
-        if (!isTermuxInstalled()) {
-            appendConsole("Termux no está instalado.\n")
-            isCompiling = false
-            return
-        }
-        val intent = Intent().apply {
-            setClassName("com.termux", "com.termux.app.RunCommandService")
-            action = "com.termux.RUN_COMMAND"
-            putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/sh")
-            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", command))
-            putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
-        }
-        runCatching {
-            startService(intent)
-            appendConsole("Enviado a Termux...\n")
-        }.onFailure {
-            appendConsole("No se pudo iniciar RunCommandService: ${it.message}\n")
-        }
-        mainHandler.postDelayed({ isCompiling = false }, 1200L)
-    }
-
-    private fun isTermuxInstalled(): Boolean {
-        return listOf("com.termux", "com.termux.x11").any { pkg ->
-            runCatching {
-                packageManager.getPackageInfo(pkg, 0)
-                true
-            }.getOrDefault(false)
-        }
-    }
+    private fun isTermuxInstalled(): Boolean = termuxBridge.isInstalled()
 
     private fun refreshTermuxStatus() {
-        tvTermuxStatus.text = if (isTermuxInstalled()) {
+        val installed = isTermuxInstalled()
+        tvTermuxStatus.text = if (installed) {
             "Termux detectado y listo"
         } else {
             "Termux no instalado"
         }
+        val dotColor = if (installed) 0xFF22C55E.toInt() else 0xFFEF4444.toInt()
+        (viewTermuxDot.background?.mutate() as? GradientDrawable)?.setColor(dotColor)
     }
 
     private fun startTermuxPolling() {
@@ -808,7 +1463,40 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun appendConsole(text: String) {
-        tvConsoleOutput.append(text)
+        val current = tvConsoleOutput.text?.toString().orEmpty()
+        val combined = current + text
+        val spannable = SpannableString(combined)
+
+        var lineStart = 0
+        while (lineStart <= combined.length) {
+            val nextBreak = combined.indexOf('\n', lineStart)
+            val lineEnd = if (nextBreak == -1) combined.length else nextBreak
+            val line = combined.substring(lineStart, lineEnd)
+
+            val color = when {
+                line.startsWith("$ ") -> 0xFF60A5FA.toInt()
+                line.startsWith("[CC]") -> 0xFF38BDF8.toInt()
+                line.startsWith("[LD]") || line.contains("vinculando", ignoreCase = true) -> 0xFFC084FC.toInt()
+                line.startsWith("[INFO]") -> 0xFF93C5FD.toInt()
+                line.startsWith("[SUCCESS]") -> 0xFF22C55E.toInt()
+                line.startsWith("[TERMUX]") -> 0xFFF59E0B.toInt()
+                line.contains("error:", ignoreCase = true) -> 0xFFEF4444.toInt()
+                else -> null
+            }
+            if (color != null && lineEnd > lineStart) {
+                spannable.setSpan(
+                    ForegroundColorSpan(color),
+                    lineStart,
+                    lineEnd,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+
+            if (nextBreak == -1) break
+            lineStart = nextBreak + 1
+        }
+
+        tvConsoleOutput.text = spannable
         consoleScroll.post { consoleScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
@@ -827,6 +1515,8 @@ class MainActivity : AppCompatActivity() {
         termuxPollRunnable?.let { mainHandler.removeCallbacks(it) }
         statusClearRunnable?.let { mainHandler.removeCallbacks(it) }
         mainHandler.removeCallbacksAndMessages(null)
+        termuxBridge.release()
+        treeExplorer.release()
         editorView.cleanup()
         super.onDestroy()
     }
