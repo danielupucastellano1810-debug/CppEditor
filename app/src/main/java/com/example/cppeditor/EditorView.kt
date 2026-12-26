@@ -24,6 +24,9 @@ import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.widget.OverScroller
 import androidx.appcompat.widget.AppCompatEditText
+import com.example.cppeditor.editor.EditorSyntaxController
+import com.example.cppeditor.language.LanguageSupport
+import com.example.cppeditor.language.PlainTextLanguage
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -37,6 +40,7 @@ class EditorView @JvmOverloads constructor(
     var onRequestRenameSymbol: ((String) -> Unit)? = null
     var onCursorChanged: ((Int, Int) -> Unit)? = null
 
+    private var currentLanguageSupport: LanguageSupport = PlainTextLanguage
     private var suppressWatcher = false
     private var lastKnownTextLength = 0
     private var lastInsertedChar: Char? = null
@@ -244,9 +248,17 @@ class EditorView @JvmOverloads constructor(
         })
 
         autocomplete = EditorAutocomplete(context, this)
+        syntaxController.setLanguageSupport(currentLanguageSupport, reschedule = false)
         isSaveEnabled = false
         editorInitialized = true
     }
+
+    fun setLanguageSupport(support: LanguageSupport) {
+        currentLanguageSupport = support
+        syntaxController.setLanguageSupport(support, reschedule = !isDisposed)
+    }
+
+    fun getLanguageSupport(): LanguageSupport = currentLanguageSupport
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_DEL && event?.action == KeyEvent.ACTION_DOWN) {
