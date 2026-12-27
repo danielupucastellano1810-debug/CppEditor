@@ -238,6 +238,7 @@ class MainActivity : AppCompatActivity() {
 
         val initialCode = "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code Black\" << std::endl;\n    return 0;\n}\n"
         openVirtualTab("main.cpp", initialCode)
+        runLocalDiagnostics()
 
         refreshTermuxStatus()
         startTermuxPolling()
