@@ -12,15 +12,19 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
 import android.widget.HorizontalScrollView
-import android.widget.ListPopupWindow
+import android.widget.PopupWindow
 import android.widget.TextView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.example.cppeditor.EditorView
 import com.example.cppeditor.language.FallbackSymbolSupport
 import java.util.Locale
+import kotlin.math.abs
 
 class EditorAutocomplete(
     private val context: Context,
@@ -48,14 +52,24 @@ class EditorAutocomplete(
         val replaceEnd: Int
     )
 
-    private val popup = ListPopupWindow(context).apply {
-        isModal = false
-        anchorView = editor
+    private val density = context.resources.displayMetrics.density
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val rowHeightPx = (44 * density).toInt()
+    private val padH = (12 * density).toInt()
+
+    private val recyclerView = RecyclerView(context).apply {
+        layoutManager = LinearLayoutManager(context)
+        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+    }
+
+    private val popup = PopupWindow(recyclerView, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, false).apply {
+        isOutsideTouchable = true
+        isFocusable = false
         setBackgroundDrawable(
             GradientDrawable().apply {
                 setColor(Color.parseColor("#181C22"))
-                setStroke(2, Color.parseColor("#2C333F"))
-                cornerRadius = 8f
+                setStroke((2 * density).toInt().coerceAtLeast(1), Color.parseColor("#2C333F"))
+                cornerRadius = 8f * density
             }
         )
     }
@@ -256,7 +270,6 @@ class EditorAutocomplete(
         val yInView = (editor.compoundPaddingTop + lineBottomInLayout - editor.scrollY).toInt()
         val verticalOffsetFromAnchorBottom = yInView - editor.height
 
-        val density = context.resources.displayMetrics.density
         val maxX = (editor.width - popupWidth - (8 * density).toInt()).coerceAtLeast(0)
         val clampedX = xInView.coerceIn(0, maxX)
 
@@ -306,6 +319,16 @@ class EditorAutocomplete(
         return span
     }
 
+    private fun applySuggestion(chosen: SuggestionEntry) {
+        mainHandler.removeCallbacksAndMessages(null)
+        dismiss()
+        if (chosen.isHeader) {
+            editor.insertHeaderAutocomplete(chosen.insertText, chosen.replaceStart, chosen.replaceEnd)
+        } else {
+            editor.insertAutocomplete(chosen.insertText, chosen.replaceStart, chosen.replaceEnd)
+        }
+    }
+
     private fun showEntries(
         entries: List<SuggestionEntry>,
         anchorOffset: Int,
@@ -316,75 +339,28 @@ class EditorAutocomplete(
         currentEntries = snapshot
 
         val styledItems = snapshot.map { buildStyledLabel(it, highlightPrefix) }
-        val density = context.resources.displayMetrics.density
-        val rowHeightPx = (44 * density).toInt()
-        val padH = (12 * density).toInt()
-
-        val adapter = object : ArrayAdapter<SpannableString>(context, 0, styledItems) {
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val scrollView: HorizontalScrollView
-                val labelView: TextView
-
-                if (convertView is HorizontalScrollView && convertView.getChildAt(0) is TextView) {
-                    scrollView = convertView
-                    labelView = scrollView.getChildAt(0) as TextView
-                } else {
-                    labelView = TextView(context).apply {
-                        setSingleLine(true)
-                        maxLines = 1
-                        ellipsize = null
-                        typeface = Typeface.MONOSPACE
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                        gravity = Gravity.CENTER_VERTICAL
-                        setPadding(padH, 0, padH, 0)
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            rowHeightPx
-                        )
-                    }
-                    scrollView = HorizontalScrollView(context).apply {
-                        isHorizontalScrollBarEnabled = true
-                        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-                        isFillViewport = false
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            rowHeightPx
-                        )
-                        addView(labelView)
-                    }
-                }
-
-                labelView.text = getItem(position)
-                scrollView.scrollTo(0, 0)
-                scrollView.setBackgroundColor(Color.TRANSPARENT)
-                return scrollView
-            }
-        }
-
         val popupWidth = (260 * density).toInt()
         val popupHeight = (snapshot.size.coerceAtMost(5) * rowHeightPx)
         val (offsetX, offsetY) = computeCursorOffsets(anchorOffset, popupWidth)
 
-        popup.anchorView = editor
-        popup.setAdapter(adapter)
+        recyclerView.adapter = SuggestionAdapter(
+            items = styledItems,
+            onItemClick = { position ->
+                val chosen = currentEntries.getOrNull(position) ?: return@SuggestionAdapter
+                applySuggestion(chosen)
+            }
+        )
+
         popup.width = popupWidth
         popup.height = popupHeight
-        popup.horizontalOffset = offsetX
-        popup.verticalOffset = offsetY
-        popup.animationStyle = android.R.style.Animation_Toast
 
-        popup.setOnItemClickListener { _, _, position, _ ->
-            val chosen = currentEntries.getOrNull(position) ?: return@setOnItemClickListener
-            mainHandler.removeCallbacksAndMessages(null)
-            dismiss()
-            if (chosen.isHeader) {
-                editor.insertHeaderAutocomplete(chosen.insertText, chosen.replaceStart, chosen.replaceEnd)
+        runCatching {
+            if (popup.isShowing) {
+                popup.update(editor, offsetX, offsetY, popupWidth, popupHeight)
             } else {
-                editor.insertAutocomplete(chosen.insertText, chosen.replaceStart, chosen.replaceEnd)
+                popup.showAsDropDown(editor, offsetX, offsetY, Gravity.TOP or Gravity.START)
             }
         }
-
-        runCatching { popup.show() }
     }
 
     fun dismiss() {
@@ -396,5 +372,89 @@ class EditorAutocomplete(
         mainHandler.removeCallbacksAndMessages(null)
         currentEntries = emptyList()
         dismiss()
+    }
+
+    private inner class SuggestionAdapter(
+        private val items: List<SpannableString>,
+        private val onItemClick: (Int) -> Unit
+    ) : RecyclerView.Adapter<SuggestionAdapter.VH>() {
+
+        inner class VH(
+            val scrollView: HorizontalScrollView,
+            val labelView: TextView
+        ) : RecyclerView.ViewHolder(scrollView)
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val labelView = TextView(context).apply {
+                setSingleLine(true)
+                maxLines = 1
+                ellipsize = null
+                typeface = Typeface.MONOSPACE
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(padH, 0, padH, 0)
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    rowHeightPx
+                )
+            }
+            val scrollView = HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = true
+                overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                isFillViewport = false
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    rowHeightPx
+                )
+                addView(labelView)
+            }
+            return VH(scrollView, labelView)
+        }
+
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            holder.labelView.text = items[position]
+            holder.scrollView.scrollTo(0, 0)
+            holder.scrollView.setBackgroundColor(Color.TRANSPARENT)
+
+            var downX = 0f
+            var downY = 0f
+            var moved = false
+
+            holder.scrollView.setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.x
+                        downY = event.y
+                        moved = false
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                        v.setBackgroundColor(Color.parseColor("#264F78"))
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) {
+                            moved = true
+                        }
+                        if (abs(event.x - downX) > abs(event.y - downY)) {
+                            recyclerView.requestDisallowInterceptTouchEvent(true)
+                        }
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        v.setBackgroundColor(Color.TRANSPARENT)
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                        val pos = holder.bindingAdapterPosition
+                        if (!moved && pos != RecyclerView.NO_POSITION) {
+                            onItemClick(pos)
+                            return@setOnTouchListener true
+                        }
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        v.setBackgroundColor(Color.TRANSPARENT)
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                }
+                false
+            }
+        }
+
+        override fun getItemCount(): Int = items.size
     }
 }
