@@ -6,8 +6,6 @@ import com.example.cppeditor.language.BuildRunner
 import com.example.cppeditor.language.DiagnosticsProvider
 import com.example.cppeditor.language.LanguageSupport
 import com.example.cppeditor.language.SyntaxHighlighter
-import com.example.cppeditor.languages.cpp.CppAutocompleteProvider
-import com.example.cppeditor.languages.cpp.CppDiagnosticsProvider
 import com.example.cppeditor.languages.cpp.CppHighlighter
 
 object CLanguage : LanguageSupport {
@@ -18,8 +16,8 @@ object CLanguage : LanguageSupport {
     override val lineComment: String = "//"
 
     override val highlighter: SyntaxHighlighter = CppHighlighter()
-    override val autocomplete: AutocompleteProvider = CppAutocompleteProvider()
-    override val diagnostics: DiagnosticsProvider = CppDiagnosticsProvider()
+    override val autocomplete: AutocompleteProvider = CAutocompleteProvider()
+    override val diagnostics: DiagnosticsProvider = CDiagnosticsProvider()
     override val buildRunner: BuildRunner = object : BuildRunner {
         override fun buildCommand(fileName: String, workDir: String, profileFlags: String): String {
             val safeFile = fileName.replace("'", "'\\''")
