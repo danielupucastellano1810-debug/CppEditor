@@ -41,13 +41,14 @@ class EditorAutocomplete(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var isDisposed = false
-    private var activeEntries: List<SuggestionEntry> = emptyList()
+    private var currentEntries: List<SuggestionEntry> = emptyList()
 
     fun scheduleUpdate() {
         if (isDisposed || !editor.hasFocus()) return
         val editable = editor.text ?: return
-        val cursor = editor.selectionStart.coerceIn(0, editable.length)
-        if (cursor != editor.selectionEnd) {
+        val selStart = editor.selectionStart.coerceIn(0, editable.length)
+        val selEnd = editor.selectionEnd.coerceIn(0, editable.length)
+        if (selStart != selEnd) {
             dismiss()
             return
         }
@@ -57,46 +58,60 @@ class EditorAutocomplete(
 
         // 1) Modo #include <...> en C++ / C
         if (lang.id == "cpp" || lang.id == "c") {
-            val lineStart = text.lastIndexOf('\n', cursor - 1) + 1
-            val linePrefix = text.substring(lineStart, cursor)
+            val lineStart = text.lastIndexOf('\n', selStart - 1) + 1
+            val linePrefix = text.substring(lineStart, selStart)
             val incIdx = linePrefix.indexOf("#include")
             if (incIdx != -1) {
                 val angleIdx = linePrefix.indexOf('<', incIdx)
-                if (angleIdx != -1 && !linePrefix.substring(angleIdx + 1).contains('>')) {
-                    val query = linePrefix.substring(angleIdx + 1).trim()
-                    val entries = lang.autocomplete.suggestions(text, cursor)
-                        .filter { it.label.startsWith(query, ignoreCase = true) }
-                        .map { item ->
-                            SuggestionEntry(
-                                label = item.label,
-                                insertText = item.insertText ?: item.label,
-                                detail = item.detail ?: "header",
-                                isHeader = true,
-                                replaceStart = lineStart + angleIdx + 1,
-                                replaceEnd = cursor
-                            )
+                if (angleIdx != -1) {
+                    val afterAngle = text.substring(lineStart + angleIdx + 1)
+                    val closeAngleRel = afterAngle.indexOf('>')
+                    val insideQuery = if (closeAngleRel == -1) afterAngle else afterAngle.substring(0, closeAngleRel)
+                    if (!insideQuery.contains('\n')) {
+                        val replaceStart = lineStart + angleIdx + 1
+                        val replaceEnd = if (closeAngleRel == -1) {
+                            text.length.coerceAtMost(selStart)
+                        } else {
+                            (lineStart + angleIdx + 1 + closeAngleRel).coerceAtLeast(selStart)
                         }
-                    if (entries.isNotEmpty()) {
-                        showEntries(entries)
-                        return
+                        val query = insideQuery.trim()
+                        val entries = lang.autocomplete.suggestions(text, selStart)
+                            .filter { it.label.startsWith(query, ignoreCase = true) }
+                            .distinctBy { it.label }
+                            .map { item ->
+                                SuggestionEntry(
+                                    label = item.label,
+                                    insertText = item.label,
+                                    detail = item.detail ?: "header",
+                                    isHeader = true,
+                                    replaceStart = replaceStart,
+                                    replaceEnd = replaceEnd
+                                )
+                            }
+                        if (entries.isNotEmpty()) {
+                            showEntries(entries, anchorOffset = selStart)
+                            return
+                        }
                     }
                 }
             }
         }
 
-        // 2) Sugerencias del lenguaje (incluye '.', '->', 'std::' y keywords)
-        val providerItems = lang.autocomplete.suggestions(text, cursor)
-
-        // 3) Prefijo de identificador para palabras del documento
-        var start = cursor
+        // 2) Rango completo del identificador bajo el cursor (evita dejar letras adelante)
+        var start = selStart
         while (start > 0 && FallbackSymbolSupport.isIdentChar(text[start - 1])) {
             start--
         }
-        val prefix = text.substring(start, cursor)
+        var end = selStart
+        while (end < text.length && FallbackSymbolSupport.isIdentChar(text[end])) {
+            end++
+        }
 
-        val hasDotOrArrow = cursor >= 1 && text[cursor - 1] == '.' ||
-            (cursor >= 2 && text[cursor - 2] == '-' && text[cursor - 1] == '>')
+        val prefix = text.substring(start, selStart)
+        val hasDotOrArrow = (selStart >= 1 && text[selStart - 1] == '.') ||
+            (selStart >= 2 && text[selStart - 2] == '-' && text[selStart - 1] == '>')
 
+        val providerItems = lang.autocomplete.suggestions(text, selStart)
         if (!hasDotOrArrow && prefix.length < 2 && providerItems.isEmpty()) {
             dismiss()
             return
@@ -110,7 +125,7 @@ class EditorAutocomplete(
                     detail = "symbol",
                     isHeader = false,
                     replaceStart = start,
-                    replaceEnd = cursor
+                    replaceEnd = end
                 )
             }
         } else {
@@ -118,14 +133,15 @@ class EditorAutocomplete(
         }
 
         val langEntries = providerItems.map { item ->
-            val replaceStart = if (hasDotOrArrow) cursor else start
+            val rStart = if (hasDotOrArrow) selStart else start
+            val rEnd = if (hasDotOrArrow) selStart else end
             SuggestionEntry(
                 label = item.label,
                 insertText = item.insertText ?: item.label,
                 detail = item.detail,
                 isHeader = false,
-                replaceStart = replaceStart,
-                replaceEnd = cursor
+                replaceStart = rStart,
+                replaceEnd = rEnd
             )
         }
 
@@ -151,7 +167,7 @@ class EditorAutocomplete(
             return
         }
 
-        showEntries(merged)
+        showEntries(merged, anchorOffset = selStart)
     }
 
     private fun extractIdentifiers(text: String, currentPrefix: String): Set<String> {
@@ -194,10 +210,10 @@ class EditorAutocomplete(
         return Pair(clampedX, verticalOffsetFromAnchorBottom)
     }
 
-    private fun showEntries(entries: List<SuggestionEntry>) {
+    private fun showEntries(entries: List<SuggestionEntry>, anchorOffset: Int) {
         if (isDisposed) return
-        activeEntries = entries
         val snapshot = entries.toList()
+        currentEntries = snapshot
 
         val labels = snapshot.map { entry ->
             if (entry.detail.isNullOrBlank()) entry.label else "${entry.label}  ·  ${entry.detail}"
@@ -216,7 +232,6 @@ class EditorAutocomplete(
         val density = context.resources.displayMetrics.density
         val popupWidth = (260 * density).toInt()
         val popupHeight = (snapshot.size.coerceAtMost(5) * 44 * density).toInt()
-        val anchorOffset = snapshot.firstOrNull()?.replaceEnd ?: editor.selectionStart
         val (offsetX, offsetY) = computeCursorOffsets(anchorOffset, popupWidth)
 
         popup.anchorView = editor
@@ -228,7 +243,7 @@ class EditorAutocomplete(
         popup.animationStyle = android.R.style.Animation_Toast
 
         popup.setOnItemClickListener { _, _, position, _ ->
-            val chosen = snapshot.getOrNull(position) ?: return@setOnItemClickListener
+            val chosen = currentEntries.getOrNull(position) ?: return@setOnItemClickListener
             mainHandler.removeCallbacksAndMessages(null)
             dismiss()
             if (chosen.isHeader) {
@@ -248,7 +263,7 @@ class EditorAutocomplete(
     fun cleanup() {
         isDisposed = true
         mainHandler.removeCallbacksAndMessages(null)
-        activeEntries = emptyList()
+        currentEntries = emptyList()
         dismiss()
     }
 }
