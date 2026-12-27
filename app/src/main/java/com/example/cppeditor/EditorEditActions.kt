@@ -14,6 +14,7 @@ object EditorEditActions {
         if (cursor <= 0 || cursor > s.length) return
         val inserted = s[cursor - 1]
 
+        // 1) Auto-indentación al presionar Enter
         if (inserted == '\n') {
             val prevLineStart = if (cursor - 2 >= 0) s.lastIndexOf('\n', cursor - 2) + 1 else 0
             val indentBuilder = StringBuilder()
@@ -46,8 +47,34 @@ object EditorEditActions {
             return
         }
 
+        // 2) Espacio legible automático tras ':' en case / default / public / private / protected
+        if (inserted == ':') {
+            val lineStart = if (cursor - 1 > 0) s.lastIndexOf('\n', cursor - 2) + 1 else 0
+            val beforeColon = s.substring(lineStart, (cursor - 1).coerceAtLeast(lineStart)).trim()
+
+            val isLabelOrCase =
+                beforeColon == "default" ||
+                    beforeColon == "public" ||
+                    beforeColon == "private" ||
+                    beforeColon == "protected" ||
+                    beforeColon.startsWith("case ")
+
+            val nextChar = if (cursor < s.length) s[cursor] else null
+            if (isLabelOrCase && nextChar != ' ' && nextChar != ':') {
+                setSuppressWatcher(true)
+                try {
+                    s.insert(cursor, " ")
+                    setSelection(cursor + 1)
+                } finally {
+                    setSuppressWatcher(false)
+                }
+            }
+            return
+        }
+
+        // 3) Saltar carácter de cierre si ya está adelante
         val isCloseChar = inserted == '}' || inserted == ')' || inserted == ']' ||
-                inserted == '"' || inserted == '\''
+            inserted == '"' || inserted == '\''
         if (isCloseChar && cursor < s.length && s[cursor] == inserted) {
             setSuppressWatcher(true)
             try {
@@ -59,6 +86,7 @@ object EditorEditActions {
             return
         }
 
+        // 4) Auto-cierre de pares
         val closing = when (inserted) {
             '{' -> '}'
             '(' -> ')'
@@ -70,8 +98,8 @@ object EditorEditActions {
 
         val nextChar = if (cursor < s.length) s[cursor] else null
         val shouldAutoClose = nextChar == null || nextChar.isWhitespace() ||
-                nextChar == '}' || nextChar == ')' || nextChar == ']' ||
-                nextChar == ';' || nextChar == ','
+            nextChar == '}' || nextChar == ')' || nextChar == ']' ||
+            nextChar == ';' || nextChar == ','
         if (shouldAutoClose) {
             setSuppressWatcher(true)
             try {
