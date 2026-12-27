@@ -88,7 +88,7 @@ class EditorAutocomplete(
         val docIdentifiers: List<String> = extractIdentifiers(text, prefix).toList()
         val langSuggestions: List<String> = lang.autocomplete
             .suggestions(text, cursor)
-            .map { item -> item.label } // Cambia a item.insertText / item.text si tu CompletionItem usa otro campo
+            .map { item -> item.label }
 
         val candidates: List<String> = (langSuggestions + docIdentifiers)
             .filter { candidate ->
@@ -135,6 +135,27 @@ class EditorAutocomplete(
         return found
     }
 
+    private fun computeCursorOffsets(cursorOffset: Int, popupWidth: Int): Pair<Int, Int> {
+        val layout = editor.layout ?: return Pair(editor.paddingLeft, 0)
+        val safePos = cursorOffset.coerceIn(0, editor.text?.length ?: 0)
+        val line = layout.getLineForOffset(safePos)
+
+        val xInLayout = layout.getPrimaryHorizontal(safePos)
+        val lineBottomInLayout = layout.getLineBottom(line)
+
+        val xInView = (editor.compoundPaddingLeft + xInLayout - editor.scrollX).toInt()
+        val yInView = (editor.compoundPaddingTop + lineBottomInLayout - editor.scrollY).toInt()
+
+        // ListPopupWindow mide verticalOffset relativo a la parte inferior de anchorView
+        val verticalOffsetFromAnchorBottom = yInView - editor.height
+
+        val density = context.resources.displayMetrics.density
+        val maxX = (editor.width - popupWidth - (8 * density).toInt()).coerceAtLeast(0)
+        val clampedX = xInView.coerceIn(0, maxX)
+
+        return Pair(clampedX, verticalOffsetFromAnchorBottom)
+    }
+
     private fun showSuggestions(items: List<String>) {
         if (isDisposed) return
         val adapter = object : ArrayAdapter<String>(context, android.R.layout.simple_list_item_1, items) {
@@ -146,7 +167,19 @@ class EditorAutocomplete(
             }
         }
 
+        val density = context.resources.displayMetrics.density
+        val popupWidth = (220 * density).toInt()
+        val popupHeight = (items.size.coerceAtMost(5) * 44 * density).toInt()
+        val (offsetX, offsetY) = computeCursorOffsets(currentPrefixEnd, popupWidth)
+
+        popup.anchorView = editor
         popup.setAdapter(adapter)
+        popup.width = popupWidth
+        popup.height = popupHeight
+        popup.horizontalOffset = offsetX
+        popup.verticalOffset = offsetY
+        popup.animationStyle = android.R.style.Animation_Toast
+
         popup.setOnItemClickListener { _, _, position, _ ->
             val chosen = items.getOrNull(position) ?: return@setOnItemClickListener
             if (isHeaderMode) {
@@ -156,12 +189,7 @@ class EditorAutocomplete(
             }
         }
 
-        val density = context.resources.displayMetrics.density
-        popup.width = (220 * density).toInt()
-        popup.height = (items.size.coerceAtMost(5) * 44 * density).toInt()
-        if (!popup.isShowing) {
-            runCatching { popup.show() }
-        }
+        runCatching { popup.show() }
     }
 
     fun dismiss() {
