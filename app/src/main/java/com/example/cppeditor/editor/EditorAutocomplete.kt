@@ -10,9 +10,12 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
+import android.widget.HorizontalScrollView
 import android.widget.ListPopupWindow
 import android.widget.TextView
 import com.example.cppeditor.EditorView
@@ -313,20 +316,53 @@ class EditorAutocomplete(
         currentEntries = snapshot
 
         val styledItems = snapshot.map { buildStyledLabel(it, highlightPrefix) }
+        val density = context.resources.displayMetrics.density
+        val rowHeightPx = (44 * density).toInt()
+        val padH = (12 * density).toInt()
 
-        val adapter = object : ArrayAdapter<SpannableString>(context, android.R.layout.simple_list_item_1, styledItems) {
+        val adapter = object : ArrayAdapter<SpannableString>(context, 0, styledItems) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val view = super.getView(position, convertView, parent) as TextView
-                view.text = getItem(position)
-                view.setBackgroundColor(Color.TRANSPARENT)
-                view.textSize = 13f
-                return view
+                val scrollView: HorizontalScrollView
+                val labelView: TextView
+
+                if (convertView is HorizontalScrollView && convertView.getChildAt(0) is TextView) {
+                    scrollView = convertView
+                    labelView = scrollView.getChildAt(0) as TextView
+                } else {
+                    labelView = TextView(context).apply {
+                        setSingleLine(true)
+                        maxLines = 1
+                        ellipsize = null
+                        typeface = Typeface.MONOSPACE
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(padH, 0, padH, 0)
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            rowHeightPx
+                        )
+                    }
+                    scrollView = HorizontalScrollView(context).apply {
+                        isHorizontalScrollBarEnabled = true
+                        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                        isFillViewport = false
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            rowHeightPx
+                        )
+                        addView(labelView)
+                    }
+                }
+
+                labelView.text = getItem(position)
+                scrollView.scrollTo(0, 0)
+                scrollView.setBackgroundColor(Color.TRANSPARENT)
+                return scrollView
             }
         }
 
-        val density = context.resources.displayMetrics.density
         val popupWidth = (260 * density).toInt()
-        val popupHeight = (snapshot.size.coerceAtMost(5) * 44 * density).toInt()
+        val popupHeight = (snapshot.size.coerceAtMost(5) * rowHeightPx)
         val (offsetX, offsetY) = computeCursorOffsets(anchorOffset, popupWidth)
 
         popup.anchorView = editor
