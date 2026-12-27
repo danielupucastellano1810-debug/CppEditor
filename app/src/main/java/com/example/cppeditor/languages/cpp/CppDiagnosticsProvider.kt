@@ -4,46 +4,156 @@ import com.example.cppeditor.language.DiagnosticSpan
 import com.example.cppeditor.language.DiagnosticsProvider
 
 class CppDiagnosticsProvider : DiagnosticsProvider {
-    override fun analyze(text: String): List<DiagnosticSpan> {
-        if (text.isEmpty()) return emptyList()
-        val lines = text.split('\n')
-        var braceBalance = 0
-        val out = ArrayList<DiagnosticSpan>()
+    private val funcRegex = Regex("""\b([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)\s*\{""")
+    private val reservedCalls = setOf("if", "for", "while", "switch", "catch")
 
-        lines.forEachIndexed { idx, line ->
-            val trimmed = line.trim()
-            braceBalance += line.count { it == '{' } - line.count { it == '}' }
-            when {
-                trimmed.startsWith("#include") && !trimmed.contains('<') && !trimmed.contains('"') -> {
-                    out.add(
-                        DiagnosticSpan(
-                            line = idx + 1,
-                            severity = DiagnosticSpan.Severity.ERROR,
-                            message = "Directiva #include incompleta"
-                        )
-                    )
+    override fun analyze(content: String): List<DiagnosticSpan> {
+        val diagnostics = ArrayList<DiagnosticSpan>()
+        val lines = content.split('\n')
+
+        // 1) Firmas simples de funciones en el archivo para chequear aridad
+        val signatures = HashMap<String, Int>()
+        funcRegex.findAll(content).forEach { m ->
+            val name = m.groupValues[1]
+            if (name !in reservedCalls) {
+                val params = m.groupValues[2].trim()
+                val count = if (params.isEmpty() || params == "void") 0 else params.split(',').size
+                signatures[name] = count
+            }
+        }
+
+        val braceStack = ArrayDeque<Int>()
+        var parenBalance = 0
+        var bracketBalance = 0
+        var inBlockComment = false
+
+        lines.forEachIndexed { idx, rawLine ->
+            val lineNum = idx + 1
+            val line = stripCommentsAndStrings(rawLine, inBlockComment) { inBlockComment = it }.trim()
+
+            if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
+
+            // Balance de llaves por línea
+            for (ch in line) {
+                when (ch) {
+                    '{' -> braceStack.addLast(lineNum)
+                    '}' -> {
+                        if (braceStack.isEmpty()) {
+                            diagnostics.add(DiagnosticSpan(lineNum, DiagnosticSpan.Severity.ERROR, "Llave '}' sobrante"))
+                        } else {
+                            braceStack.removeLast()
+                        }
+                    }
+                    '(' -> parenBalance++
+                    ')' -> if (--parenBalance < 0) {
+                        diagnostics.add(DiagnosticSpan(lineNum, DiagnosticSpan.Severity.ERROR, "Paréntesis ')' sobrante"))
+                        parenBalance = 0
+                    }
+                    '[' -> bracketBalance++
+                    ']' -> if (--bracketBalance < 0) {
+                        diagnostics.add(DiagnosticSpan(lineNum, DiagnosticSpan.Severity.ERROR, "Corchete ']' sobrante"))
+                        bracketBalance = 0
+                    }
                 }
-                trimmed.contains("TODO") || trimmed.contains("FIXME") -> {
-                    out.add(
+            }
+
+            // Falta de ';' en sentencias simples
+            val looksLikeStatement =
+                !line.endsWith(";") &&
+                    !line.endsWith("{") &&
+                    !line.endsWith("}") &&
+                    !line.endsWith(":") &&
+                    !line.startsWith("if ") && !line.startsWith("if(") &&
+                    !line.startsWith("for ") && !line.startsWith("for(") &&
+                    !line.startsWith("while ") && !line.startsWith("while(") &&
+                    !line.startsWith("switch ") && !line.startsWith("switch(") &&
+                    !line.startsWith("else") &&
+                    !line.contains("namespace ") &&
+                    !line.contains("template<") &&
+                    (line.contains("=") || line.startsWith("return") || line.contains("("))
+
+            if (looksLikeStatement && !line.endsWith("\\")) {
+                diagnostics.add(DiagnosticSpan(lineNum, DiagnosticSpan.Severity.ERROR, "Posible ';' faltante"))
+            }
+
+            // Chequeo ligero de cantidad de argumentos en llamadas conocidas
+            Regex("""\b([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)""").findAll(line).forEach { call ->
+                val name = call.groupValues[1]
+                val expected = signatures[name] ?: return@forEach
+                if (line.trimEnd().endsWith("{")) return@forEach // Es la definición
+                val argsRaw = call.groupValues[2].trim()
+                val actual = if (argsRaw.isEmpty()) 0 else argsRaw.split(',').size
+                if (actual != expected) {
+                    diagnostics.add(
                         DiagnosticSpan(
-                            line = idx + 1,
-                            severity = DiagnosticSpan.Severity.WARNING,
-                            message = "Marcador pendiente en comentario"
+                            lineNum,
+                            DiagnosticSpan.Severity.ERROR,
+                            "$name espera $expected argumento(s), recibió $actual"
                         )
                     )
                 }
             }
         }
 
-        if (braceBalance != 0 && lines.isNotEmpty()) {
-            out.add(
-                DiagnosticSpan(
-                    line = lines.size,
-                    severity = DiagnosticSpan.Severity.ERROR,
-                    message = "Llaves sin balancear ($braceBalance)"
-                )
-            )
+        while (braceStack.isNotEmpty()) {
+            val openLine = braceStack.removeLast()
+            diagnostics.add(DiagnosticSpan(openLine, DiagnosticSpan.Severity.ERROR, "Llave '{' sin cerrar"))
         }
-        return out
+        if (parenBalance > 0 && lines.isNotEmpty()) {
+            diagnostics.add(DiagnosticSpan(lines.size, DiagnosticSpan.Severity.ERROR, "Falta cerrar '('"))
+        }
+        if (bracketBalance > 0 && lines.isNotEmpty()) {
+            diagnostics.add(DiagnosticSpan(lines.size, DiagnosticSpan.Severity.ERROR, "Falta cerrar '['"))
+        }
+
+        return diagnostics.distinctBy { it.line to it.message }
+    }
+
+    private fun stripCommentsAndStrings(
+        line: String,
+        initialBlockComment: Boolean,
+        setBlockComment: (Boolean) -> Unit
+    ): String {
+        val sb = StringBuilder(line.length)
+        var inBlock = initialBlockComment
+        var inString = false
+        var inChar = false
+        var i = 0
+
+        while (i < line.length) {
+            val c = line[i]
+            if (inBlock) {
+                if (c == '*' && i + 1 < line.length && line[i + 1] == '/') {
+                    inBlock = false
+                    i += 2
+                    continue
+                }
+                i++
+                continue
+            }
+            if (inString) {
+                if (c == '\\' && i + 1 < line.length) { i += 2; continue }
+                if (c == '"') inString = false
+                i++
+                continue
+            }
+            if (inChar) {
+                if (c == '\\' && i + 1 < line.length) { i += 2; continue }
+                if (c == '\'') inChar = false
+                i++
+                continue
+            }
+
+            if (c == '/' && i + 1 < line.length && line[i + 1] == '/') break
+            if (c == '/' && i + 1 < line.length && line[i + 1] == '*') { inBlock = true; i += 2; continue }
+            if (c == '"') { inString = true; sb.append(' '); i++; continue }
+            if (c == '\'') { inChar = true; sb.append(' '); i++; continue }
+
+            sb.append(c)
+            i++
+        }
+
+        setBlockComment(inBlock)
+        return sb.toString()
     }
 }
