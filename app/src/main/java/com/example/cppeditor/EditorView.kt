@@ -1,6 +1,5 @@
 package com.example.cppeditor
 
-
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -25,6 +24,7 @@ import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.widget.OverScroller
 import androidx.appcompat.widget.AppCompatEditText
+import com.example.cppeditor.editor.EditorAutocomplete
 import com.example.cppeditor.editor.EditorSyntaxController
 import com.example.cppeditor.language.FallbackSymbolSupport
 import com.example.cppeditor.language.LanguageSupport
@@ -32,7 +32,6 @@ import com.example.cppeditor.language.NavSymbolItem
 import com.example.cppeditor.language.PlainTextLanguage
 import com.example.cppeditor.language.SymbolOccurrence
 import com.example.cppeditor.language.SymbolSupport
-import com.example.cppeditor.editor.EditorAutocomplete
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -160,8 +159,8 @@ class EditorView @JvmOverloads constructor(
         isLongClickable = true
 
         inputType = InputType.TYPE_CLASS_TEXT or
-                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
 
         updateMetrics()
         updateGutterWidth()
@@ -276,10 +275,10 @@ class EditorView @JvmOverloads constructor(
                     val prev = editable[start - 1]
                     val next = editable[start]
                     val isPair = (prev == '{' && next == '}') ||
-                            (prev == '(' && next == ')') ||
-                            (prev == '[' && next == ']') ||
-                            (prev == '"' && next == '"') ||
-                            (prev == '\'' && next == '\'')
+                        (prev == '(' && next == ')') ||
+                        (prev == '[' && next == ']') ||
+                        (prev == '"' && next == '"') ||
+                        (prev == '\'' && next == '\'')
                     if (isPair) {
                         editable.delete(start - 1, start + 1)
                         setSelection(start - 1)
@@ -680,7 +679,7 @@ class EditorView @JvmOverloads constructor(
         val indent = current.substring(lineStart, s).takeWhile { it == ' ' || it == '\t' }
         val (snippet, cursorOffset) = EditorEditActions.snippet(snippetId, indent) ?: return
         applyAtomicEdit(current.substring(0, s) + snippet + current.substring(e), s + cursorOffset)
-        autocomplete?.dismiss()
+        cancelPendingAutocompleteAndDismiss()
     }
 
     fun duplicateCurrentLine() {
@@ -809,21 +808,31 @@ class EditorView @JvmOverloads constructor(
         return res.replacements
     }
 
+    private fun cancelPendingAutocompleteAndDismiss() {
+        autocompleteRunnable?.let { autocompleteHandler.removeCallbacks(it) }
+        autocompleteRunnable = null
+        autocomplete?.dismiss()
+    }
+
     fun insertAutocomplete(suggestion: String, start: Int, end: Int) {
         val current = text?.toString() ?: return
         val s = start.coerceIn(0, current.length)
         val e = end.coerceIn(s, current.length)
         applyAtomicEdit(current.substring(0, s) + suggestion + current.substring(e), s + suggestion.length)
-        autocomplete?.dismiss()
+        cancelPendingAutocompleteAndDismiss()
     }
 
     fun insertHeaderAutocomplete(header: String, start: Int, end: Int) {
         val current = text?.toString() ?: return
         val s = start.coerceIn(0, current.length)
         val e = end.coerceIn(s, current.length)
-        val after = if (e < current.length && current[e] == '>') e + 1 else e
-        applyAtomicEdit(current.substring(0, s) + header + ">" + current.substring(after), s + header.length + 1)
-        autocomplete?.dismiss()
+        val replaceEnd = if (e < current.length && current[e] == '>') e + 1 else e
+        val replacement = "$header>"
+        applyAtomicEdit(
+            current.substring(0, s) + replacement + current.substring(replaceEnd),
+            s + replacement.length
+        )
+        cancelPendingAutocompleteAndDismiss()
     }
 
     fun dismissAutocomplete() = autocomplete?.dismiss()
