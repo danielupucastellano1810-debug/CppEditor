@@ -168,6 +168,9 @@ class EditorFoldController(
             for (span in editable.getSpans(0, editable.length, FoldCollapseSpan::class.java)) {
                 editable.removeSpan(span)
             }
+            for (span in editable.getSpans(0, editable.length, FoldHiddenLineSpan::class.java)) {
+                editable.removeSpan(span)
+            }
             for (span in editable.getSpans(0, editable.length, FoldZeroHeightSpan::class.java)) {
                 editable.removeSpan(span)
             }
@@ -182,16 +185,22 @@ class EditorFoldController(
                 if (endIdx <= startIdx) continue
 
                 val lineStartOffset = layout.getLineStart(startIdx)
-                val lineEndOffset = layout.getLineEnd(startIdx)
+                val rawLineEndOffset = layout.getLineEnd(startIdx)
+                val lineEndOffset = if (rawLineEndOffset > lineStartOffset && content[rawLineEndOffset - 1] == '\n') {
+                    rawLineEndOffset - 1
+                } else {
+                    rawLineEndOffset
+                }
+
                 val lineText = content.substring(lineStartOffset, lineEndOffset)
                 val braceRel = lineText.indexOf('{')
                 val pillStart = if (braceRel >= 0) {
-                    (lineStartOffset + braceRel + 1).coerceAtMost(endOffset)
+                    (lineStartOffset + braceRel + 1).coerceAtMost(lineEndOffset)
                 } else {
-                    lineEndOffset.coerceAtMost(endOffset)
+                    lineEndOffset
                 }
-                val pillEnd = (endOffset + 1).coerceAtMost(editable.length)
-                if (pillStart < pillEnd) {
+
+                if (pillStart < lineEndOffset) {
                     val hiddenCount = (endIdx - startIdx).coerceAtLeast(1)
                     editable.setSpan(
                         FoldCollapseSpan(
@@ -201,20 +210,28 @@ class EditorFoldController(
                             textColor = foldPillTextColor
                         ),
                         pillStart,
-                        pillEnd,
+                        lineEndOffset,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                 }
 
-                val hideStart = layout.getLineStart(startIdx + 1)
-                val hideEnd = layout.getLineEnd(endIdx)
-                if (hideStart < hideEnd) {
-                    editable.setSpan(
-                        FoldZeroHeightSpan(),
-                        hideStart,
-                        hideEnd,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
+                for (ln in (startIdx + 1)..endIdx) {
+                    val lStart = layout.getLineStart(ln)
+                    val lEnd = layout.getLineEnd(ln)
+                    if (lStart < lEnd) {
+                        editable.setSpan(
+                            FoldHiddenLineSpan(),
+                            lStart,
+                            lEnd,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        editable.setSpan(
+                            FoldZeroHeightSpan(),
+                            lStart,
+                            lEnd,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                    }
                 }
             }
         } finally {
@@ -251,13 +268,13 @@ class EditorFoldController(
             val lineNumber = line + 1
             if (isLineHidden(lineNumber)) continue
 
-            val baseline = (padTop + layout.getLineBaseline(line) - scrollYPos).toFloat()
+            val baseline = (padTop + layout.getLineBaseline(line)).toFloat()
             val paint = if (line == activeLine) activePaint else normalPaint
             canvas.drawText(lineNumber.toString(), numberRight, baseline, paint)
 
             if (hasFoldAtLine(lineNumber)) {
                 val centerY = (
-                    (padTop + layout.getLineTop(line) + padTop + layout.getLineBottom(line)) * 0.5f - scrollYPos
+                    (padTop + layout.getLineTop(line) + padTop + layout.getLineBottom(line)) * 0.5f
                 ).toInt()
                 val icon = if (isCollapsed(lineNumber)) chevronRightDrawable else chevronDownDrawable
                 icon?.apply {
@@ -280,6 +297,30 @@ class EditorFoldController(
             if (content[i] == '\n') line++
         }
         return line
+    }
+
+    private class FoldHiddenLineSpan : ReplacementSpan() {
+        override fun getSize(
+            paint: Paint,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            fm: Paint.FontMetricsInt?
+        ): Int = 0
+
+        override fun draw(
+            canvas: Canvas,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            x: Float,
+            top: Int,
+            y: Int,
+            bottom: Int,
+            paint: Paint
+        ) {
+            // Intencionalmente vacío: líneas ocultas no dibujan píldoras ni texto.
+        }
     }
 
     private class FoldZeroHeightSpan : LineHeightSpan {
