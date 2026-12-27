@@ -4,18 +4,17 @@ import com.example.cppeditor.language.DiagnosticSpan
 import com.example.cppeditor.language.DiagnosticsProvider
 
 class CppDiagnosticsProvider : DiagnosticsProvider {
-    private val funcRegex = Regex("""\b([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)\s*\{""")
-    private val reservedCalls = setOf("if", "for", "while", "switch", "catch")
+    private val funcDefRegex = Regex("""^\s*(?:[\w:*&<>\s]+?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^()]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{""")
+    private val controlKeywords = setOf("if", "for", "while", "switch", "catch")
 
     override fun analyze(content: String): List<DiagnosticSpan> {
         val diagnostics = ArrayList<DiagnosticSpan>()
         val lines = content.split('\n')
 
-        // 1) Firmas simples de funciones en el archivo para chequear aridad
         val signatures = HashMap<String, Int>()
-        funcRegex.findAll(content).forEach { m ->
+        funcDefRegex.findAll(content).forEach { m ->
             val name = m.groupValues[1]
-            if (name !in reservedCalls) {
+            if (name !in controlKeywords) {
                 val params = m.groupValues[2].trim()
                 val count = if (params.isEmpty() || params == "void") 0 else params.split(',').size
                 signatures[name] = count
@@ -33,7 +32,6 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
 
             if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
 
-            // Balance de llaves por línea
             for (ch in line) {
                 when (ch) {
                     '{' -> braceStack.addLast(lineNum)
@@ -57,40 +55,61 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
                 }
             }
 
-            // Falta de ';' en sentencias simples
-            val looksLikeStatement =
-                !line.endsWith(";") &&
-                    !line.endsWith("{") &&
-                    !line.endsWith("}") &&
-                    !line.endsWith(":") &&
-                    !line.startsWith("if ") && !line.startsWith("if(") &&
-                    !line.startsWith("for ") && !line.startsWith("for(") &&
-                    !line.startsWith("while ") && !line.startsWith("while(") &&
-                    !line.startsWith("switch ") && !line.startsWith("switch(") &&
-                    !line.startsWith("else") &&
-                    !line.contains("namespace ") &&
-                    !line.contains("template<") &&
-                    (line.contains("=") || line.startsWith("return") || line.contains("("))
+            val isBlockHeader = line.endsWith("{") && (
+                line.startsWith("namespace ") ||
+                    line.startsWith("class ") ||
+                    line.startsWith("struct ") ||
+                    line.startsWith("enum ") ||
+                    line.contains(") {") || line.endsWith("){") ||
+                    line.contains(") const {") || line.contains(") noexcept {") ||
+                    Regex("""\b(if|for|while|switch|else|catch)\b""").containsMatchIn(line)
+                )
 
-            if (looksLikeStatement && !line.endsWith("\\")) {
+            val isControlOrLabel =
+                line.endsWith(";") ||
+                    line.endsWith(":") ||
+                    line.endsWith("\\") ||
+                    line.endsWith(",") ||
+                    isBlockHeader ||
+                    line.startsWith("template<") ||
+                    line.startsWith("using namespace ") ||
+                    line == "}"
+
+            val endsWithBraceOrBracketStmt =
+                (line.endsWith("}") || line.endsWith("]")) &&
+                    !isBlockHeader &&
+                    line != "}" &&
+                    !line.startsWith("else")
+
+            val looksLikeStatement =
+                !isControlOrLabel && (
+                    endsWithBraceOrBracketStmt ||
+                        line.contains("=") ||
+                        line.startsWith("return") ||
+                        line.startsWith("break") ||
+                        line.startsWith("continue") ||
+                        Regex("""\b[A-Za-z_][A-Za-z0-9_]*\s*\(""").containsMatchIn(line)
+                    )
+
+            if (looksLikeStatement) {
                 diagnostics.add(DiagnosticSpan(lineNum, DiagnosticSpan.Severity.ERROR, "Posible ';' faltante"))
             }
 
-            // Chequeo ligero de cantidad de argumentos en llamadas conocidas
-            Regex("""\b([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)""").findAll(line).forEach { call ->
-                val name = call.groupValues[1]
-                val expected = signatures[name] ?: return@forEach
-                if (line.trimEnd().endsWith("{")) return@forEach // Es la definición
-                val argsRaw = call.groupValues[2].trim()
-                val actual = if (argsRaw.isEmpty()) 0 else argsRaw.split(',').size
-                if (actual != expected) {
-                    diagnostics.add(
-                        DiagnosticSpan(
-                            lineNum,
-                            DiagnosticSpan.Severity.ERROR,
-                            "$name espera $expected argumento(s), recibió $actual"
+            if (!line.endsWith("{")) {
+                Regex("""\b([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)""").findAll(line).forEach { call ->
+                    val name = call.groupValues[1]
+                    val expected = signatures[name] ?: return@forEach
+                    val argsRaw = call.groupValues[2].trim()
+                    val actual = if (argsRaw.isEmpty()) 0 else argsRaw.split(',').size
+                    if (actual != expected) {
+                        diagnostics.add(
+                            DiagnosticSpan(
+                                lineNum,
+                                DiagnosticSpan.Severity.ERROR,
+                                "$name espera $expected argumento(s), recibió $actual"
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
