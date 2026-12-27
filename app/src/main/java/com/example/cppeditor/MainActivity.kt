@@ -58,8 +58,6 @@ class MainActivity : AppCompatActivity() {
         private const val SHARED_TERMUX_DIR = "/storage/emulated/0/BraceCode"
         private const val TERMUX_EXEC_BIN = "\$HOME/.cache/brace_app_out"
         private const val TERMUX_OBJ_CACHE_DIR = "\$HOME/.cache/brace_obj"
-        private const val SESSION_DIR_NAME = "session_tabs"
-        private const val SESSION_CONTENT_MARKER = "---CONTENT---\n"
     }
 
     private enum class BuildProfile(val label: String, val flags: String) {
@@ -125,7 +123,6 @@ class MainActivity : AppCompatActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var termuxPollRunnable: Runnable? = null
     private var statusClearRunnable: Runnable? = null
-    private var sessionAutosaveRunnable: Runnable? = null
     private var isDestroyedActivity = false
 
     private val requestTermuxPermissionLauncher =
@@ -241,13 +238,8 @@ class MainActivity : AppCompatActivity() {
         refreshExplorer()
         updateConsoleProfileTitle()
 
-        if (!restoreSessionBackup(savedInstanceState)) {
-            val initialCode = "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code Black\" << std::endl;\n    return 0;\n}\n"
-            openVirtualTab("main.cpp", initialCode)
-        } else {
-            currentLine = savedInstanceState?.getInt("cursor_line", currentLine) ?: currentLine
-            currentCol = savedInstanceState?.getInt("cursor_col", currentCol) ?: currentCol
-        }
+        val initialCode = "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code Black\" << std::endl;\n    return 0;\n}\n"
+        openVirtualTab("main.cpp", initialCode)
         runLocalDiagnostics()
 
         refreshTermuxStatus()
@@ -255,108 +247,48 @@ class MainActivity : AppCompatActivity() {
         updateStatusBar()
     }
 
+    private fun findDrawableId(name: String): Int {
+        val id = resources.getIdentifier(name, "drawable", packageName)
+        return if (id != 0) id else R.drawable.ic_cpp
+    }
+
     private fun resolveLanguageIconRes(fileName: String, language: LanguageSupport): Int {
         val lower = fileName.lowercase(Locale.ROOT)
-        return when {
-            lower.endsWith(".py") || lower.endsWith(".pyw") -> R.drawable.ic_lang_python
-            lower.endsWith(".c") -> R.drawable.ic_lang_c
+        val candidate = when {
+            lower.endsWith(".py") || lower.endsWith(".pyw") -> "ic_lang_python"
+            lower.endsWith(".c") -> "ic_lang_c"
             lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".cxx") ||
-                lower.endsWith(".hpp") || lower.endsWith(".hxx") || lower.endsWith(".hh") ->
-                R.drawable.ic_lang_cpp
-            else -> language.iconRes
+                lower.endsWith(".hpp") || lower.endsWith(".hxx") || lower.endsWith(".hh") -> "ic_lang_cpp"
+            else -> null
         }
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        captureActiveTabState()
-        saveSessionBackup()
-        outState.putInt("active_tab_index", activeTabIndex)
-        outState.putInt("cursor_line", currentLine)
-        outState.putInt("cursor_col", currentCol)
-        super.onSaveInstanceState(outState)
-    }
-
-    private fun captureActiveTabState() {
-        if (activeTabIndex in openTabs.indices) {
-            openTabs[activeTabIndex].content = editorView.text?.toString() ?: ""
-            openTabs[activeTabIndex].cursorPos = editorView.selectionStart.coerceAtLeast(0)
+        if (candidate != null) {
+            val resId = resources.getIdentifier(candidate, "drawable", packageName)
+            if (resId != 0) return resId
         }
+        return language.iconRes
     }
 
-    private fun scheduleSessionAutosave() {
-        sessionAutosaveRunnable?.let { mainHandler.removeCallbacks(it) }
-        val r = Runnable {
-            if (isDestroyedActivity) return@Runnable
-            captureActiveTabState()
-            saveSessionBackup()
+    private fun applyPressFeedback(view: View) {
+        view.isClickable = true
+        val pressDrawable = runCatching {
+            ContextCompat.getDrawable(this, R.drawable.bg_button)
+        }.getOrNull()
+        if (pressDrawable != null && view.foreground == null) {
+            view.foreground = pressDrawable
         }
-        sessionAutosaveRunnable = r
-        mainHandler.postDelayed(r, 600L)
-    }
-
-    private fun saveSessionBackup() {
-        runCatching {
-            val dir = File(cacheDir, SESSION_DIR_NAME).apply { mkdirs() }
-            dir.listFiles()?.forEach { it.delete() }
-            openTabs.forEachIndexed { idx, tab ->
-                val safeName = "${idx}_${tab.title.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.tab"
-                val meta = buildString {
-                    appendLine(tab.key)
-                    appendLine(tab.title)
-                    appendLine(tab.uri?.toString().orEmpty())
-                    appendLine(tab.localFile?.absolutePath.orEmpty())
-                    appendLine(tab.modified)
-                    appendLine(tab.cursorPos)
-                    append(SESSION_CONTENT_MARKER)
-                    append(tab.content)
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(70).start()
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 }
-                File(dir, safeName).writeText(meta)
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL -> {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
+                }
             }
+            false
         }
-    }
-
-    private fun restoreSessionBackup(savedInstanceState: Bundle?): Boolean {
-        val dir = File(cacheDir, SESSION_DIR_NAME)
-        val files = dir.listFiles()?.sortedBy { it.name } ?: return false
-        if (files.isEmpty()) return false
-
-        val restored = ArrayList<OpenTab>()
-        for (f in files) {
-            val raw = runCatching { f.readText() }.getOrNull() ?: continue
-            val splitIdx = raw.indexOf(SESSION_CONTENT_MARKER)
-            if (splitIdx == -1) continue
-            val headerLines = raw.substring(0, splitIdx).lines()
-            if (headerLines.size < 6) continue
-
-            val key = headerLines[0]
-            val title = headerLines[1]
-            val uri = headerLines[2].takeIf { it.isNotBlank() }?.let(Uri::parse)
-            val localFile = headerLines[3].takeIf { it.isNotBlank() }?.let(::File)
-            val modified = headerLines[4].toBoolean()
-            val cursorPos = headerLines[5].toIntOrNull() ?: 0
-            val content = raw.substring(splitIdx + SESSION_CONTENT_MARKER.length)
-
-            restored.add(
-                OpenTab(
-                    key = key,
-                    title = title,
-                    uri = uri,
-                    localFile = localFile,
-                    content = content,
-                    modified = modified,
-                    cursorPos = cursorPos
-                )
-            )
-        }
-        if (restored.isEmpty()) return false
-
-        openTabs.clear()
-        openTabs.addAll(restored)
-        val targetIdx = (savedInstanceState?.getInt("active_tab_index", 0) ?: 0)
-            .coerceIn(0, openTabs.lastIndex)
-        activeTabIndex = -1
-        switchToTab(targetIdx)
-        return true
     }
 
     private fun md5Hex(input: String): String {
@@ -504,7 +436,6 @@ class MainActivity : AppCompatActivity() {
                 tab.modified = true
                 tvModifiedIndicator.visibility = View.VISIBLE
                 refreshTabs()
-                scheduleSessionAutosave()
             }
             runLocalDiagnostics()
         }
@@ -522,24 +453,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
-    }
-
-    private fun applyPressFeedback(view: View) {
-        view.isClickable = true
-        view.foreground = ContextCompat.getDrawable(this, R.drawable.bg_button_press_ripple)
-        view.setOnTouchListener { v, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(70).start()
-                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                }
-                MotionEvent.ACTION_UP,
-                MotionEvent.ACTION_CANCEL -> {
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
-                }
-            }
-            false
-        }
     }
 
     private fun setupButtons() {
@@ -727,7 +640,6 @@ class MainActivity : AppCompatActivity() {
         )
         openTabs.add(tab)
         switchToTab(openTabs.lastIndex)
-        saveSessionBackup()
     }
 
     private fun openLocalFileTab(file: File) {
@@ -748,7 +660,6 @@ class MainActivity : AppCompatActivity() {
         )
         openTabs.add(tab)
         switchToTab(openTabs.lastIndex)
-        saveSessionBackup()
     }
 
     private fun openTreeFileByUri(uri: Uri, displayName: String) {
@@ -773,12 +684,14 @@ class MainActivity : AppCompatActivity() {
         )
         openTabs.add(tab)
         switchToTab(openTabs.lastIndex)
-        saveSessionBackup()
     }
 
     private fun switchToTab(index: Int) {
         if (index !in openTabs.indices) return
-        captureActiveTabState()
+        if (activeTabIndex in openTabs.indices) {
+            openTabs[activeTabIndex].content = editorView.text?.toString() ?: ""
+            openTabs[activeTabIndex].cursorPos = editorView.selectionStart.coerceAtLeast(0)
+        }
         activeTabIndex = index
         val tab = openTabs[index]
 
@@ -833,7 +746,6 @@ class MainActivity : AppCompatActivity() {
         val nextIndex = index.coerceIn(0, openTabs.lastIndex)
         activeTabIndex = -1
         switchToTab(nextIndex)
-        saveSessionBackup()
     }
 
     private fun closeTabsMatchingUriPrefix(uriStr: String) {
@@ -856,7 +768,6 @@ class MainActivity : AppCompatActivity() {
         val nextIndex = activeTabIndex.coerceIn(0, openTabs.lastIndex)
         activeTabIndex = -1
         switchToTab(nextIndex)
-        saveSessionBackup()
     }
 
     private fun refreshTabs() {
@@ -964,7 +875,6 @@ class MainActivity : AppCompatActivity() {
                 tab.modified = false
                 tvModifiedIndicator.visibility = View.INVISIBLE
                 refreshTabs()
-                saveSessionBackup()
                 Toast.makeText(this, "Guardado: ${tab.title}", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 Toast.makeText(this, "Error al guardar en carpeta", Toast.LENGTH_SHORT).show()
@@ -985,7 +895,6 @@ class MainActivity : AppCompatActivity() {
             activeFilePath = target.absolutePath
             tvModifiedIndicator.visibility = View.INVISIBLE
             refreshTabs()
-            saveSessionBackup()
             if (currentRootDir != null) {
                 refreshExplorer()
             }
@@ -1176,7 +1085,6 @@ class MainActivity : AppCompatActivity() {
                             )
                         }
                         refreshTabs()
-                        saveSessionBackup()
                     }
                     treeExplorer.invalidate(parentDocId ?: treeExplorer.rootDocumentId(), reloadIfExpanded = true)
                     Toast.makeText(this, "Renombrado a $newName", Toast.LENGTH_SHORT).show()
@@ -1731,18 +1639,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        captureActiveTabState()
-        saveSessionBackup()
+        super.onPause()
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.hideSoftInputFromWindow(editorView.windowToken, 0)
-        super.onPause()
     }
 
     override fun onDestroy() {
         isDestroyedActivity = true
         termuxPollRunnable?.let { mainHandler.removeCallbacks(it) }
         statusClearRunnable?.let { mainHandler.removeCallbacks(it) }
-        sessionAutosaveRunnable?.let { mainHandler.removeCallbacks(it) }
         mainHandler.removeCallbacksAndMessages(null)
         termuxBridge.release()
         treeExplorer.release()
