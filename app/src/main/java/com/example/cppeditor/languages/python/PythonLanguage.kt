@@ -111,7 +111,7 @@ private object PythonSyntaxHighlighter : SyntaxHighlighter {
             if (c == '_' || c.isLetter()) {
                 val start = i
                 i++
-                while (i < n && (text[i] == '_' || text[i] == '.'.takeIf { false }?.let { false } ?: text[i].isLetterOrDigit())) i++
+                while (i < n && (text[i] == '_' || text[i].isLetterOrDigit())) i++
                 val word = text.substring(start, i)
                 when {
                     word in PythonLanguage.keywords -> spans.add(SyntaxSpan(start, i, COLOR_KEYWORD))
