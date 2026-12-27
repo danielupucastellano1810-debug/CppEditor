@@ -3,8 +3,6 @@ package com.example.cppeditor.languages.python
 import com.example.cppeditor.R
 import com.example.cppeditor.language.AutocompleteProvider
 import com.example.cppeditor.language.BuildRunner
-import com.example.cppeditor.language.CompletionItem
-import com.example.cppeditor.language.DiagnosticSpan
 import com.example.cppeditor.language.DiagnosticsProvider
 import com.example.cppeditor.language.LanguageSupport
 import com.example.cppeditor.language.SyntaxHighlighter
@@ -26,26 +24,8 @@ object PythonLanguage : LanguageSupport {
     )
 
     override val highlighter: SyntaxHighlighter = PythonSyntaxHighlighter
-
-    override val autocomplete: AutocompleteProvider = object : AutocompleteProvider {
-        override fun suggestions(text: String, cursor: Int): List<CompletionItem> {
-            val safeCursor = cursor.coerceIn(0, text.length)
-            var start = safeCursor
-            while (start > 0 && (text[start - 1] == '_' || text[start - 1].isLetterOrDigit())) {
-                start--
-            }
-            val prefix = text.substring(start, safeCursor)
-            if (prefix.isEmpty()) return emptyList()
-
-            val q = prefix.lowercase()
-            return keywords
-                .filter { it.lowercase().startsWith(q) }
-                .sorted()
-                .map { kw -> CompletionItem(label = kw) }
-        }
-    }
-
-    override val diagnostics: DiagnosticsProvider = PythonDiagnosticsProvider
+    override val autocomplete: AutocompleteProvider = PythonAutocompleteProvider()
+    override val diagnostics: DiagnosticsProvider = PythonDiagnosticsProvider()
 
     override val buildRunner: BuildRunner = object : BuildRunner {
         override fun buildCommand(fileName: String, workDir: String, flags: String): String {
@@ -131,7 +111,7 @@ private object PythonSyntaxHighlighter : SyntaxHighlighter {
             if (c == '_' || c.isLetter()) {
                 val start = i
                 i++
-                while (i < n && (text[i] == '_' || text[i].isLetterOrDigit())) i++
+                while (i < n && (text[i] == '_' || text[i] == '.'.takeIf { false }?.let { false } ?: text[i].isLetterOrDigit())) i++
                 val word = text.substring(start, i)
                 when {
                     word in PythonLanguage.keywords -> spans.add(SyntaxSpan(start, i, COLOR_KEYWORD))
@@ -144,62 +124,5 @@ private object PythonSyntaxHighlighter : SyntaxHighlighter {
         }
 
         return spans
-    }
-}
-
-private object PythonDiagnosticsProvider : DiagnosticsProvider {
-    override fun analyze(content: String): List<DiagnosticSpan> {
-        val result = ArrayList<DiagnosticSpan>()
-        val lines = content.split('\n')
-
-        var parenBalance = 0
-        var bracketBalance = 0
-        var braceBalance = 0
-
-        lines.forEachIndexed { idx, line ->
-            val lineNum = idx + 1
-            val trimmed = line.trim()
-
-            if (trimmed.contains("TODO") || trimmed.contains("FIXME")) {
-                result.add(DiagnosticSpan(lineNum, DiagnosticSpan.Severity.WARNING, "TODO/FIXME"))
-            }
-
-            var inSingle = false
-            var inDouble = false
-            var i = 0
-            while (i < line.length) {
-                val ch = line[i]
-                if (ch == '\\') {
-                    i += 2
-                    continue
-                }
-                if (!inDouble && ch == '\'') inSingle = !inSingle
-                else if (!inSingle && ch == '"') inDouble = !inDouble
-                else if (!inSingle && !inDouble) {
-                    if (ch == '#') break
-                    when (ch) {
-                        '(' -> parenBalance++
-                        ')' -> parenBalance--
-                        '[' -> bracketBalance++
-                        ']' -> bracketBalance--
-                        '{' -> braceBalance++
-                        '}' -> braceBalance--
-                    }
-                }
-                i++
-            }
-        }
-
-        if (lines.isNotEmpty() && (parenBalance != 0 || bracketBalance != 0 || braceBalance != 0)) {
-            result.add(
-                DiagnosticSpan(
-                    line = lines.size,
-                    severity = DiagnosticSpan.Severity.ERROR,
-                    message = "Delimitadores desbalanceados"
-                )
-            )
-        }
-
-        return result
     }
 }
