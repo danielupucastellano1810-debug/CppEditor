@@ -3,6 +3,8 @@ package com.example.cppeditor.editor
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
@@ -16,6 +18,15 @@ class EditorAutocomplete(
     private val context: Context,
     private val editor: EditorView
 ) {
+    private data class SuggestionEntry(
+        val label: String,
+        val insertText: String,
+        val detail: String? = null,
+        val isHeader: Boolean = false,
+        val replaceStart: Int,
+        val replaceEnd: Int
+    )
+
     private val popup = ListPopupWindow(context).apply {
         isModal = false
         anchorView = editor
@@ -28,16 +39,9 @@ class EditorAutocomplete(
         )
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var isDisposed = false
-    private var currentPrefixStart = 0
-    private var currentPrefixEnd = 0
-    private var isHeaderMode = false
-
-    private val cppHeaders = listOf(
-        "iostream", "vector", "string", "algorithm", "cmath",
-        "map", "set", "unordered_map", "unordered_set", "utility",
-        "memory", "fstream", "sstream", "iomanip", "array", "queue", "stack"
-    )
+    private var activeEntries: List<SuggestionEntry> = emptyList()
 
     fun scheduleUpdate() {
         if (isDisposed || !editor.hasFocus()) return
@@ -51,8 +55,8 @@ class EditorAutocomplete(
         val text = editable.toString()
         val lang = editor.getLanguageSupport()
 
-        // Modo #include <...> solo en C++
-        if (lang.id == "cpp") {
+        // 1) Modo #include <...> en C++ / C
+        if (lang.id == "cpp" || lang.id == "c") {
             val lineStart = text.lastIndexOf('\n', cursor - 1) + 1
             val linePrefix = text.substring(lineStart, cursor)
             val incIdx = linePrefix.indexOf("#include")
@@ -60,58 +64,94 @@ class EditorAutocomplete(
                 val angleIdx = linePrefix.indexOf('<', incIdx)
                 if (angleIdx != -1 && !linePrefix.substring(angleIdx + 1).contains('>')) {
                     val query = linePrefix.substring(angleIdx + 1).trim()
-                    val matches = cppHeaders.filter {
-                        query.isEmpty() || it.startsWith(query, ignoreCase = true)
-                    }
-                    if (matches.isNotEmpty()) {
-                        isHeaderMode = true
-                        currentPrefixStart = lineStart + angleIdx + 1
-                        currentPrefixEnd = cursor
-                        showSuggestions(matches)
+                    val entries = lang.autocomplete.suggestions(text, cursor)
+                        .filter { it.label.startsWith(query, ignoreCase = true) }
+                        .map { item ->
+                            SuggestionEntry(
+                                label = item.label,
+                                insertText = item.insertText ?: item.label,
+                                detail = item.detail ?: "header",
+                                isHeader = true,
+                                replaceStart = lineStart + angleIdx + 1,
+                                replaceEnd = cursor
+                            )
+                        }
+                    if (entries.isNotEmpty()) {
+                        showEntries(entries)
                         return
                     }
                 }
             }
         }
 
-        // Prefijo de identificador
+        // 2) Sugerencias del lenguaje (incluye '.', '->', 'std::' y keywords)
+        val providerItems = lang.autocomplete.suggestions(text, cursor)
+
+        // 3) Prefijo de identificador para palabras del documento
         var start = cursor
         while (start > 0 && FallbackSymbolSupport.isIdentChar(text[start - 1])) {
             start--
         }
-        if (cursor - start < 2) {
+        val prefix = text.substring(start, cursor)
+
+        val hasDotOrArrow = cursor >= 1 && text[cursor - 1] == '.' ||
+            (cursor >= 2 && text[cursor - 2] == '-' && text[cursor - 1] == '>')
+
+        if (!hasDotOrArrow && prefix.length < 2 && providerItems.isEmpty()) {
             dismiss()
             return
         }
 
-        val prefix = text.substring(start, cursor)
-        val docIdentifiers: List<String> = extractIdentifiers(text, prefix).toList()
-        val langSuggestions: List<String> = lang.autocomplete
-            .suggestions(text, cursor)
-            .map { item -> item.label }
-
-        val candidates: List<String> = (langSuggestions + docIdentifiers)
-            .filter { candidate ->
-                candidate != prefix && candidate.startsWith(prefix, ignoreCase = true)
+        val docEntries = if (!hasDotOrArrow && prefix.length >= 2) {
+            extractIdentifiers(text, prefix).map { word ->
+                SuggestionEntry(
+                    label = word,
+                    insertText = word,
+                    detail = "symbol",
+                    isHeader = false,
+                    replaceStart = start,
+                    replaceEnd = cursor
+                )
             }
-            .distinct()
+        } else {
+            emptyList()
+        }
+
+        val langEntries = providerItems.map { item ->
+            val replaceStart = if (hasDotOrArrow) cursor else start
+            SuggestionEntry(
+                label = item.label,
+                insertText = item.insertText ?: item.label,
+                detail = item.detail,
+                isHeader = false,
+                replaceStart = replaceStart,
+                replaceEnd = cursor
+            )
+        }
+
+        val merged = (langEntries + docEntries)
+            .filter { entry ->
+                entry.label.isNotBlank() &&
+                    (hasDotOrArrow || entry.label != prefix) &&
+                    (prefix.isEmpty() || entry.label.startsWith(prefix, ignoreCase = true) ||
+                        entry.label.contains(prefix, ignoreCase = true))
+            }
+            .distinctBy { it.label to it.insertText }
             .sortedWith(
-                compareBy<String>(
-                    { candidate -> !candidate.startsWith(prefix) },
-                    { candidate -> candidate.lowercase(Locale.ROOT) }
+                compareBy<SuggestionEntry>(
+                    { !it.label.startsWith(prefix, ignoreCase = false) },
+                    { !it.label.startsWith(prefix, ignoreCase = true) },
+                    { it.label.lowercase(Locale.ROOT) }
                 )
             )
             .take(15)
 
-        if (candidates.isEmpty()) {
+        if (merged.isEmpty()) {
             dismiss()
             return
         }
 
-        isHeaderMode = false
-        currentPrefixStart = start
-        currentPrefixEnd = cursor
-        showSuggestions(candidates)
+        showEntries(merged)
     }
 
     private fun extractIdentifiers(text: String, currentPrefix: String): Set<String> {
@@ -145,8 +185,6 @@ class EditorAutocomplete(
 
         val xInView = (editor.compoundPaddingLeft + xInLayout - editor.scrollX).toInt()
         val yInView = (editor.compoundPaddingTop + lineBottomInLayout - editor.scrollY).toInt()
-
-        // ListPopupWindow mide verticalOffset relativo a la parte inferior de anchorView
         val verticalOffsetFromAnchorBottom = yInView - editor.height
 
         val density = context.resources.displayMetrics.density
@@ -156,21 +194,30 @@ class EditorAutocomplete(
         return Pair(clampedX, verticalOffsetFromAnchorBottom)
     }
 
-    private fun showSuggestions(items: List<String>) {
+    private fun showEntries(entries: List<SuggestionEntry>) {
         if (isDisposed) return
-        val adapter = object : ArrayAdapter<String>(context, android.R.layout.simple_list_item_1, items) {
+        activeEntries = entries
+        val snapshot = entries.toList()
+
+        val labels = snapshot.map { entry ->
+            if (entry.detail.isNullOrBlank()) entry.label else "${entry.label}  ·  ${entry.detail}"
+        }
+
+        val adapter = object : ArrayAdapter<String>(context, android.R.layout.simple_list_item_1, labels) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val view = super.getView(position, convertView, parent) as TextView
                 view.setTextColor(Color.parseColor("#E6ECF5"))
                 view.setBackgroundColor(Color.TRANSPARENT)
+                view.textSize = 13f
                 return view
             }
         }
 
         val density = context.resources.displayMetrics.density
-        val popupWidth = (220 * density).toInt()
-        val popupHeight = (items.size.coerceAtMost(5) * 44 * density).toInt()
-        val (offsetX, offsetY) = computeCursorOffsets(currentPrefixEnd, popupWidth)
+        val popupWidth = (260 * density).toInt()
+        val popupHeight = (snapshot.size.coerceAtMost(5) * 44 * density).toInt()
+        val anchorOffset = snapshot.firstOrNull()?.replaceEnd ?: editor.selectionStart
+        val (offsetX, offsetY) = computeCursorOffsets(anchorOffset, popupWidth)
 
         popup.anchorView = editor
         popup.setAdapter(adapter)
@@ -181,11 +228,13 @@ class EditorAutocomplete(
         popup.animationStyle = android.R.style.Animation_Toast
 
         popup.setOnItemClickListener { _, _, position, _ ->
-            val chosen = items.getOrNull(position) ?: return@setOnItemClickListener
-            if (isHeaderMode) {
-                editor.insertHeaderAutocomplete(chosen, currentPrefixStart, currentPrefixEnd)
+            val chosen = snapshot.getOrNull(position) ?: return@setOnItemClickListener
+            mainHandler.removeCallbacksAndMessages(null)
+            dismiss()
+            if (chosen.isHeader) {
+                editor.insertHeaderAutocomplete(chosen.insertText, chosen.replaceStart, chosen.replaceEnd)
             } else {
-                editor.insertAutocomplete(chosen, currentPrefixStart, currentPrefixEnd)
+                editor.insertAutocomplete(chosen.insertText, chosen.replaceStart, chosen.replaceEnd)
             }
         }
 
@@ -198,6 +247,8 @@ class EditorAutocomplete(
 
     fun cleanup() {
         isDisposed = true
+        mainHandler.removeCallbacksAndMessages(null)
+        activeEntries = emptyList()
         dismiss()
     }
 }
