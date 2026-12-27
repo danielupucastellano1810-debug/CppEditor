@@ -2,9 +2,14 @@ package com.example.cppeditor.editor
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
@@ -18,11 +23,24 @@ class EditorAutocomplete(
     private val context: Context,
     private val editor: EditorView
 ) {
+    private enum class EntryKind(
+        val tag: String,
+        val labelColor: Int,
+        val detailColor: Int
+    ) {
+        HEADER("hdr", Color.parseColor("#34D399"), Color.parseColor("#6EE7B7")),
+        KEYWORD("kw", Color.parseColor("#60A5FA"), Color.parseColor("#93C5FD")),
+        FUNCTION("fn", Color.parseColor("#FACC15"), Color.parseColor("#FDE047")),
+        SYMBOL("sym", Color.parseColor("#38BDF8"), Color.parseColor("#7DD3FC")),
+        OTHER("item", Color.parseColor("#E6ECF5"), Color.parseColor("#94A3B8"))
+    }
+
     private data class SuggestionEntry(
         val label: String,
         val insertText: String,
         val detail: String? = null,
         val isHeader: Boolean = false,
+        val kind: EntryKind = EntryKind.OTHER,
         val replaceStart: Int,
         val replaceEnd: Int
     )
@@ -79,17 +97,19 @@ class EditorAutocomplete(
                             .filter { it.label.startsWith(query, ignoreCase = true) }
                             .distinctBy { it.label }
                             .map { item ->
+                                val detailText = item.detail ?: "header"
                                 SuggestionEntry(
                                     label = item.label,
                                     insertText = item.label,
-                                    detail = item.detail ?: "header",
+                                    detail = detailText,
                                     isHeader = true,
+                                    kind = EntryKind.HEADER,
                                     replaceStart = replaceStart,
                                     replaceEnd = replaceEnd
                                 )
                             }
                         if (entries.isNotEmpty()) {
-                            showEntries(entries, anchorOffset = selStart)
+                            showEntries(entries, anchorOffset = selStart, highlightPrefix = query)
                             return
                         }
                     }
@@ -133,6 +153,7 @@ class EditorAutocomplete(
                     insertText = word,
                     detail = "symbol",
                     isHeader = false,
+                    kind = EntryKind.SYMBOL,
                     replaceStart = start,
                     replaceEnd = end
                 )
@@ -144,11 +165,13 @@ class EditorAutocomplete(
         val langEntries = providerItems.map { item ->
             val rStart = if (isMemberAccess) memberStart else start
             val rEnd = end
+            val insert = item.insertText ?: item.label
             SuggestionEntry(
                 label = item.label,
-                insertText = item.insertText ?: item.label,
+                insertText = insert,
                 detail = item.detail,
                 isHeader = false,
+                kind = classifyKind(item.label, insert, item.detail, isHeader = false),
                 replaceStart = rStart,
                 replaceEnd = rEnd
             )
@@ -177,7 +200,24 @@ class EditorAutocomplete(
             return
         }
 
-        showEntries(merged, anchorOffset = selStart)
+        showEntries(merged, anchorOffset = selStart, highlightPrefix = activePrefix)
+    }
+
+    private fun classifyKind(
+        label: String,
+        insertText: String,
+        detail: String?,
+        isHeader: Boolean
+    ): EntryKind {
+        if (isHeader) return EntryKind.HEADER
+        val d = detail?.lowercase(Locale.ROOT).orEmpty()
+        return when {
+            d.contains("header") || d.contains("include") -> EntryKind.HEADER
+            d.contains("keyword") || d.contains("kw") || d.contains("type") -> EntryKind.KEYWORD
+            d.contains("func") || d.contains("method") || insertText.contains('(') || label.endsWith("()") -> EntryKind.FUNCTION
+            d.contains("symbol") || d.contains("var") || d.contains("field") || d.contains("param") -> EntryKind.SYMBOL
+            else -> EntryKind.OTHER
+        }
     }
 
     private fun extractIdentifiers(text: String, currentPrefix: String): Set<String> {
@@ -220,19 +260,64 @@ class EditorAutocomplete(
         return Pair(clampedX, verticalOffsetFromAnchorBottom)
     }
 
-    private fun showEntries(entries: List<SuggestionEntry>, anchorOffset: Int) {
+    private fun buildStyledLabel(entry: SuggestionEntry, highlightPrefix: String): SpannableString {
+        val detailText = entry.detail?.takeIf { it.isNotBlank() } ?: entry.kind.tag
+        val suffix = "  ·  $detailText"
+        val full = entry.label + suffix
+        val span = SpannableString(full)
+
+        val labelEnd = entry.label.length
+        span.setSpan(
+            ForegroundColorSpan(entry.kind.labelColor),
+            0,
+            labelEnd,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+
+        if (highlightPrefix.isNotEmpty()) {
+            val matchIdx = entry.label.indexOf(highlightPrefix, ignoreCase = true)
+            if (matchIdx >= 0) {
+                val matchEnd = (matchIdx + highlightPrefix.length).coerceAtMost(labelEnd)
+                span.setSpan(
+                    StyleSpan(Typeface.BOLD),
+                    matchIdx,
+                    matchEnd,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+        }
+
+        span.setSpan(
+            ForegroundColorSpan(Color.parseColor("#64748B")),
+            labelEnd,
+            labelEnd + 5,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        span.setSpan(
+            ForegroundColorSpan(entry.kind.detailColor),
+            labelEnd + 5,
+            full.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+
+        return span
+    }
+
+    private fun showEntries(
+        entries: List<SuggestionEntry>,
+        anchorOffset: Int,
+        highlightPrefix: String
+    ) {
         if (isDisposed) return
         val snapshot = entries.toList()
         currentEntries = snapshot
 
-        val labels = snapshot.map { entry ->
-            if (entry.detail.isNullOrBlank()) entry.label else "${entry.label}  ·  ${entry.detail}"
-        }
+        val styledItems = snapshot.map { buildStyledLabel(it, highlightPrefix) }
 
-        val adapter = object : ArrayAdapter<String>(context, android.R.layout.simple_list_item_1, labels) {
+        val adapter = object : ArrayAdapter<SpannableString>(context, android.R.layout.simple_list_item_1, styledItems) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val view = super.getView(position, convertView, parent) as TextView
-                view.setTextColor(Color.parseColor("#E6ECF5"))
+                view.text = getItem(position)
                 view.setBackgroundColor(Color.TRANSPARENT)
                 view.textSize = 13f
                 return view
