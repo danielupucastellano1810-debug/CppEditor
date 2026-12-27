@@ -318,12 +318,16 @@ class MainActivity : AppCompatActivity() {
         val items = listOf(
             QuickAction("TAB", "Tab"),
             QuickAction("LEFT", "←"),
+            QuickAction("RIGHT", "→"),
             QuickAction("UNDO", "↶"),
             QuickAction("REDO", "↷"),
             QuickAction("DUP", "⧉"),
             QuickAction("UP", "↑"),
             QuickAction("DOWN", "↓"),
-            QuickAction("BRACE", "{}")
+            QuickAction("BRACE", "{}"),
+            QuickAction("PAREN", "()"),
+            QuickAction("BRACKET", "[]"),
+            QuickAction("RENAME", "✎")
         )
         quickBar.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         quickBar.adapter = QuickBarAdapter(items) { action ->
@@ -331,13 +335,34 @@ class MainActivity : AppCompatActivity() {
             when (action.id) {
                 "TAB" -> editorView.insertIndentTab()
                 "LEFT" -> editorView.moveCursorBy(-1)
+                "RIGHT" -> editorView.moveCursorBy(1)
                 "UNDO" -> editorView.undo()
                 "REDO" -> editorView.redo()
                 "DUP" -> editorView.duplicateCurrentLine()
                 "UP" -> editorView.moveCurrentLine(-1)
                 "DOWN" -> editorView.moveCurrentLine(1)
-                "BRACE" -> editorView.insertSnippet("brace")
+                "BRACE" -> insertPairOrSnippet(snippetId = "brace", open = "{", close = "}")
+                "PAREN" -> insertPairOrSnippet(snippetId = "paren", open = "(", close = ")")
+                "BRACKET" -> insertPairOrSnippet(snippetId = "bracket", open = "[", close = "]")
+                "RENAME" -> {
+                    val initial = editorView.getSelectedOrIdentifierAtCursor().orEmpty()
+                    showRenameSymbolDialog(initial)
+                }
             }
+        }
+    }
+
+    private fun insertPairOrSnippet(snippetId: String, open: String, close: String) {
+        val editable = editorView.text ?: return
+        val beforeLen = editable.length
+        editorView.insertSnippet(snippetId)
+        val afterEditable = editorView.text ?: return
+        if (afterEditable.length == beforeLen) {
+            val start = editorView.selectionStart.coerceIn(0, afterEditable.length)
+            val end = editorView.selectionEnd.coerceIn(start, afterEditable.length)
+            val selected = afterEditable.substring(start, end)
+            afterEditable.replace(start, end, "$open$selected$close")
+            editorView.setSelection((start + open.length).coerceIn(0, afterEditable.length))
         }
     }
 
