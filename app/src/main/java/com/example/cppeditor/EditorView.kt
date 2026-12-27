@@ -408,7 +408,7 @@ class EditorView @JvmOverloads constructor(
             if (w > maxLineWidth) maxLineWidth = w
         }
         val visibleWidth = (width - compoundPaddingLeft - compoundPaddingRight).coerceAtLeast(0)
-        val totalContentWidth = (maxLineWidth + textAfterGutterGapPx + dpToPx(24f)).toInt()
+        val totalContentWidth = (maxLineWidth + compoundPaddingLeft + dpToPx(24f)).toInt()
         return (totalContentWidth - visibleWidth).coerceAtLeast(0)
     }
 
@@ -990,21 +990,33 @@ class EditorView @JvmOverloads constructor(
         val firstVisible = layout.getLineForVertical(topY).coerceIn(0, max(0, layout.lineCount - 1))
         val lastVisible = layout.getLineForVertical(bottomY).coerceIn(firstVisible, max(0, layout.lineCount - 1))
 
+        val gutterLeft = scrollXPos.toFloat()
+        val gutterRight = (scrollXPos + lineNumberWidth).toFloat()
+        val viewTop = scrollYPos.toFloat()
+        val viewBottom = (scrollYPos + height).toFloat()
+        val viewRight = (scrollXPos + width).toFloat()
+
         for (line in firstVisible..lastVisible) {
             val diagColor = diagnosticLineColors[line + 1] ?: continue
             diagnosticBgPaint.color = (diagColor and 0x00FFFFFF) or 0x30000000
             canvas.drawRect(
-                lineNumberWidth.toFloat(),
-                (padTop + layout.getLineTop(line) - scrollYPos).toFloat(),
-                width.toFloat(),
-                (padTop + layout.getLineBottom(line) - scrollYPos).toFloat(),
+                gutterRight,
+                (padTop + layout.getLineTop(line)).toFloat(),
+                viewRight,
+                (padTop + layout.getLineBottom(line)).toFloat(),
                 diagnosticBgPaint
             )
         }
 
-        val activeLineTop = padTop + layout.getLineTop(cursorLine) - scrollYPos
-        val activeLineBottom = padTop + layout.getLineBottom(cursorLine) - scrollYPos
-        canvas.drawRect(lineNumberWidth.toFloat(), activeLineTop.toFloat(), width.toFloat(), activeLineBottom.toFloat(), activeLineFillPaint)
+        val activeLineTop = padTop + layout.getLineTop(cursorLine)
+        val activeLineBottom = padTop + layout.getLineBottom(cursorLine)
+        canvas.drawRect(
+            gutterRight,
+            activeLineTop.toFloat(),
+            viewRight,
+            activeLineBottom.toFloat(),
+            activeLineFillPaint
+        )
 
         val cursorIndent = getLineIndentLevel(layout, contentText, cursorLine)
         val activeBlockLevel = cursorIndent - 1
@@ -1019,9 +1031,9 @@ class EditorView @JvmOverloads constructor(
         for (line in firstVisible..lastVisible) {
             val indent = getLineIndentLevel(layout, contentText, line)
             if (indent <= 0) continue
-            val lineTop = (padTop + layout.getLineTop(line) - scrollYPos).toFloat()
-            val lineBottom = (padTop + layout.getLineBottom(line) - scrollYPos).toFloat()
-            val baseX = (padLeft - scrollXPos).toFloat()
+            val lineTop = (padTop + layout.getLineTop(line)).toFloat()
+            val lineBottom = (padTop + layout.getLineBottom(line)).toFloat()
+            val baseX = padLeft.toFloat()
             for (level in 0 until indent) {
                 val x = baseX + (level * 4 * spaceWidth) + dpToPx(0.5f)
                 guidePaint.color = if (level == activeBlockLevel && line in blockStart..blockEnd) activeGuideColor else guideColor
@@ -1031,13 +1043,12 @@ class EditorView @JvmOverloads constructor(
 
         super.onDraw(canvas)
 
-        val gutterRight = lineNumberWidth.toFloat()
         canvas.save()
-        canvas.clipRect(0f, 0f, gutterRight, height.toFloat())
+        canvas.clipRect(gutterLeft, viewTop, gutterRight, viewBottom)
         canvas.drawColor(gutterBgColor)
-        canvas.drawRect(0f, activeLineTop.toFloat(), gutterRight, activeLineBottom.toFloat(), activeLineFillPaint)
-        canvas.drawRect(0f, activeLineTop.toFloat(), dpToPx(3f), activeLineBottom.toFloat(), activeLineAccentPaint)
-        canvas.drawLine(gutterRight - dpToPx(0.5f), 0f, gutterRight - dpToPx(0.5f), height.toFloat(), gutterBorderPaint)
+        canvas.drawRect(gutterLeft, activeLineTop.toFloat(), gutterRight, activeLineBottom.toFloat(), activeLineFillPaint)
+        canvas.drawRect(gutterLeft, activeLineTop.toFloat(), gutterLeft + dpToPx(3f), activeLineBottom.toFloat(), activeLineAccentPaint)
+        canvas.drawLine(gutterRight - dpToPx(0.5f), viewTop, gutterRight - dpToPx(0.5f), viewBottom, gutterBorderPaint)
 
         foldController.drawGutterFoldMarkers(
             canvas = canvas,
@@ -1045,8 +1056,8 @@ class EditorView @JvmOverloads constructor(
             firstVisible = firstVisible,
             lastVisible = lastVisible,
             padTop = padTop,
-            scrollYPos = scrollYPos,
-            markerCenterX = foldTouchWidthPx * 0.5f,
+            scrollYPos = 0,
+            markerCenterX = gutterLeft + foldTouchWidthPx * 0.5f,
             numberRight = gutterRight - gutterRightGapPx,
             activeLine = cursorLine,
             normalPaint = lineNumberPaint,
