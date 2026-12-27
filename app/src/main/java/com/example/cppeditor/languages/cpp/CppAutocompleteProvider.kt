@@ -18,7 +18,7 @@ class CppAutocompleteProvider : AutocompleteProvider {
         "sort", "find", "min", "max", "swap", "move", "accumulate", "lower_bound", "upper_bound"
     )
 
-    private val memberMethods = listOf(
+    private val genericMemberMethods = listOf(
         CompletionItem("push_back()", "push_back()", "method"),
         CompletionItem("emplace_back()", "emplace_back()", "method"),
         CompletionItem("pop_back()", "pop_back()", "method"),
@@ -64,21 +64,34 @@ class CppAutocompleteProvider : AutocompleteProvider {
             }
         }
 
-        // 2) Acceso a miembros con '.' o '->' (incluyendo prefijo parcial como vec.pu / vec.push_)
+        // 2) Acceso a miembros con '.' o '->'
         var memberStart = safeCursor
         while (memberStart > lineStart && (text[memberStart - 1] == '_' || text[memberStart - 1].isLetterOrDigit())) {
             memberStart--
         }
         val memberPrefix = text.substring(memberStart, safeCursor)
 
-        val isArrowMember = memberStart >= lineStart + 2 &&
-            text[memberStart - 2] == '-' && text[memberStart - 1] == '>'
-        val isDotMember = memberStart >= lineStart + 1 &&
-            text[memberStart - 1] == '.'
+        val opEnd = memberStart
+        val isArrowMember = opEnd >= lineStart + 2 && text[opEnd - 2] == '-' && text[opEnd - 1] == '>'
+        val isDotMember = opEnd >= lineStart + 1 && text[opEnd - 1] == '.'
 
         if (isArrowMember || isDotMember) {
-            if (memberPrefix.isEmpty()) return memberMethods
-            return memberMethods.filter { item ->
+            val opLen = if (isArrowMember) 2 else 1
+            val receiverName = extractReceiverName(text, opEnd - opLen)
+            val userMembers = if (receiverName != null) {
+                resolveUserTypePublicMembers(text, receiverName)
+            } else {
+                emptyList()
+            }
+
+            val combined = if (userMembers.isNotEmpty()) {
+                userMembers
+            } else {
+                genericMemberMethods
+            }
+
+            if (memberPrefix.isEmpty()) return combined
+            return combined.filter { item ->
                 item.label.startsWith(memberPrefix, ignoreCase = true) ||
                     item.label.contains(memberPrefix, ignoreCase = true)
             }
@@ -118,5 +131,123 @@ class CppAutocompleteProvider : AutocompleteProvider {
             .forEach { kw -> out.add(CompletionItem(kw, kw, "keyword")) }
 
         return out.distinctBy { it.label }
+    }
+
+    private fun extractReceiverName(text: String, beforeOpIndex: Int): String? {
+        var i = beforeOpIndex.coerceAtMost(text.length)
+        while (i > 0 && text[i - 1].isWhitespace()) i--
+        val end = i
+        while (i > 0 && (text[i - 1] == '_' || text[i - 1].isLetterOrDigit())) i--
+        if (i == end) return null
+        return text.substring(i, end)
+    }
+
+    private fun resolveUserTypePublicMembers(text: String, receiverName: String): List<CompletionItem> {
+        val types = parseUserTypes(text)
+        if (types.isEmpty()) return emptyList()
+
+        // Buscar declaración de variable/puntero del receptor (ej: Persona p;, Persona* ptr;, auto / std::vector)
+        val escapedVar = Regex.escape(receiverName)
+        val varDeclRegex = Regex(
+            """\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:[*&]\s*|\s+)$escapedVar\b"""
+        )
+        val typeName = varDeclRegex.findAll(text)
+            .map { it.groupValues[1] }
+            .firstOrNull { it in types }
+            ?: return emptyList()
+
+        return types[typeName].orEmpty()
+    }
+
+    private fun parseUserTypes(text: String): Map<String, List<CompletionItem>> {
+        val result = HashMap<String, List<CompletionItem>>()
+        val headerRegex = Regex("""\b(class|struct)\s+([A-Za-z_][A-Za-z0-9_]*)\b[^{;]*\{""")
+
+        for (match in headerRegex.findAll(text)) {
+            val kind = match.groupValues[1]
+            val typeName = match.groupValues[2]
+            val bodyStart = match.range.last + 1
+            val bodyEnd = findMatchingBrace(text, bodyStart - 1) ?: continue
+            val body = text.substring(bodyStart, bodyEnd)
+
+            val members = extractPublicMembers(body, isClass = kind == "class")
+            result[typeName] = members
+        }
+        return result
+    }
+
+    private fun findMatchingBrace(text: String, openBraceIndex: Int): Int? {
+        var depth = 0
+        var i = openBraceIndex
+        while (i < text.length) {
+            when (text[i]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return i
+                }
+            }
+            i++
+        }
+        return null
+    }
+
+    private fun extractPublicMembers(body: String, isClass: Boolean): List<CompletionItem> {
+        val members = ArrayList<CompletionItem>()
+        var isPublic = !isClass // struct -> public por defecto; class -> private por defecto
+        var braceDepth = 0
+
+        for (rawLine in body.split('\n')) {
+            val line = rawLine.substringBefore("//").trim()
+            if (line.isEmpty()) continue
+
+            if (braceDepth == 0) {
+                when {
+                    line.startsWith("public:") -> {
+                        isPublic = true
+                        continue
+                    }
+                    line.startsWith("private:") -> {
+                        isPublic = false
+                        continue
+                    }
+                    line.startsWith("protected:") -> {
+                        isPublic = false
+                        continue
+                    }
+                }
+            }
+
+            if (isPublic && braceDepth == 0) {
+                // Método o función miembro: ej. void saludar() { o int sumar(int a, int b);
+                val methodMatch = Regex("""([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(?:const\s*)?(?:\{|;)""")
+                    .find(line)
+                if (methodMatch != null) {
+                    val name = methodMatch.groupValues[1]
+                    val params = methodMatch.groupValues[2].trim()
+                    if (name != "public" && name != "private" && name != "protected") {
+                        val insert = if (params.isEmpty()) "$name()" else "$name()"
+                        val detail = if (params.isEmpty()) "method()" else "method($params)"
+                        members.add(CompletionItem(name, insert, detail))
+                    }
+                } else if (!line.endsWith("{") && !line.startsWith("friend ")) {
+                    // Variable miembro: ej. int edad; o std::string nombre;
+                    val cleaned = line.removeSuffix(";").trim()
+                    val fieldMatch = Regex("""([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*(?:=.*)?$""")
+                        .find(cleaned)
+                    val fieldName = fieldMatch?.groupValues?.get(1)
+                    if (fieldName != null && fieldName !in setOf("public", "private", "protected")) {
+                        members.add(CompletionItem(fieldName, fieldName, "field"))
+                    }
+                }
+            }
+
+            for (ch in line) {
+                if (ch == '{') braceDepth++
+                else if (ch == '}') braceDepth = (braceDepth - 1).coerceAtLeast(0)
+            }
+        }
+
+        return members.distinctBy { it.label }
     }
 }
