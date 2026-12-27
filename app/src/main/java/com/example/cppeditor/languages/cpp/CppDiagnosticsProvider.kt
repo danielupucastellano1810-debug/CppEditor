@@ -15,6 +15,9 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
     )
     private val aggregateStartRegex = Regex("""\b(struct|class)\s+[A-Za-z_][A-Za-z0-9_]*\b""")
     private val controlKeywords = setOf("if", "for", "while", "switch", "catch")
+    private val validColonLabelRegex = Regex(
+        """^(case\b.+:|default:|public:|private:|protected:|[A-Za-z_][A-Za-z0-9_]*:)$"""
+    )
 
     override fun analyze(content: String): List<DiagnosticSpan> {
         val diagnostics = ArrayList<DiagnosticSpan>()
@@ -121,9 +124,13 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
                     Regex("""\b(if|for|while|switch|else|catch)\b""").containsMatchIn(line)
                 )
 
+            val isRangeForHeader = line.startsWith("for ") && line.contains(" : ") && !line.endsWith(";")
+            val isValidColonLabel = validColonLabelRegex.matches(line)
+
             val isControlOrLabel =
                 line.endsWith(";") ||
-                    line.endsWith(":") ||
+                    isValidColonLabel ||
+                    isRangeForHeader ||
                     line.endsWith("\\") ||
                     line.endsWith(",") ||
                     closedAggregateOnLine ||
