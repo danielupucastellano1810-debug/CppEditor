@@ -25,6 +25,11 @@ class CppAutocompleteProvider : AutocompleteProvider {
         CompletionItem("size()", "size()", "method"),
         CompletionItem("empty()", "empty()", "method"),
         CompletionItem("clear()", "clear()", "method"),
+        CompletionItem("reserve()", "reserve()", "method"),
+        CompletionItem("resize()", "resize()", "method"),
+        CompletionItem("front()", "front()", "method"),
+        CompletionItem("back()", "back()", "method"),
+        CompletionItem("at()", "at()", "method"),
         CompletionItem("begin()", "begin()", "method"),
         CompletionItem("end()", "end()", "method"),
         CompletionItem("find()", "find()", "method"),
@@ -47,7 +52,7 @@ class CppAutocompleteProvider : AutocompleteProvider {
         val lineStart = text.lastIndexOf('\n', safeCursor - 1) + 1
         val linePrefix = text.substring(lineStart, safeCursor)
 
-        // Modo #include <...>
+        // 1) Modo #include <...>
         val incIdx = linePrefix.indexOf("#include")
         if (incIdx != -1) {
             val angleIdx = linePrefix.indexOf('<', incIdx)
@@ -59,14 +64,27 @@ class CppAutocompleteProvider : AutocompleteProvider {
             }
         }
 
-        // Acceso a miembros con '.' o '->'
-        val isArrow = safeCursor >= 2 && text[safeCursor - 2] == '-' && text[safeCursor - 1] == '>'
-        val isDot = safeCursor >= 1 && text[safeCursor - 1] == '.'
-        if (isArrow || isDot) {
-            return memberMethods
+        // 2) Acceso a miembros con '.' o '->' (incluyendo prefijo parcial como vec.pu / vec.push_)
+        var memberStart = safeCursor
+        while (memberStart > lineStart && (text[memberStart - 1] == '_' || text[memberStart - 1].isLetterOrDigit())) {
+            memberStart--
+        }
+        val memberPrefix = text.substring(memberStart, safeCursor)
+
+        val isArrowMember = memberStart >= lineStart + 2 &&
+            text[memberStart - 2] == '-' && text[memberStart - 1] == '>'
+        val isDotMember = memberStart >= lineStart + 1 &&
+            text[memberStart - 1] == '.'
+
+        if (isArrowMember || isDotMember) {
+            if (memberPrefix.isEmpty()) return memberMethods
+            return memberMethods.filter { item ->
+                item.label.startsWith(memberPrefix, ignoreCase = true) ||
+                    item.label.contains(memberPrefix, ignoreCase = true)
+            }
         }
 
-        // Prefijo actual
+        // 3) Prefijo normal / std::
         var start = safeCursor
         while (start > 0 && (text[start - 1] == '_' || text[start - 1].isLetterOrDigit() || text[start - 1] == ':')) {
             start--
@@ -81,9 +99,7 @@ class CppAutocompleteProvider : AutocompleteProvider {
             val sub = prefix.removePrefix("std::")
             stdSymbols
                 .filter { it.startsWith(sub, ignoreCase = true) }
-                .forEach { sym ->
-                    out.add(CompletionItem("std::$sym", "std::$sym", "std"))
-                }
+                .forEach { sym -> out.add(CompletionItem("std::$sym", "std::$sym", "std")) }
             return out
         }
 
