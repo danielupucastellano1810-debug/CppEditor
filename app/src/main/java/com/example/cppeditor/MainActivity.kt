@@ -327,6 +327,7 @@ class MainActivity : AppCompatActivity() {
             QuickAction("BRACE", "{}"),
             QuickAction("PAREN", "()"),
             QuickAction("BRACKET", "[]"),
+            QuickAction("QUOTE", "\"\""),
             QuickAction("RENAME", "✎")
         )
         quickBar.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
@@ -344,6 +345,7 @@ class MainActivity : AppCompatActivity() {
                 "BRACE" -> insertPairOrSnippet(snippetId = "brace", open = "{", close = "}")
                 "PAREN" -> insertPairOrSnippet(snippetId = "paren", open = "(", close = ")")
                 "BRACKET" -> insertPairOrSnippet(snippetId = "bracket", open = "[", close = "]")
+                "QUOTE" -> insertPairOrSnippet(snippetId = "quote", open = "\"", close = "\"")
                 "RENAME" -> {
                     val initial = editorView.getSelectedOrIdentifierAtCursor().orEmpty()
                     showRenameSymbolDialog(initial)
@@ -354,15 +356,24 @@ class MainActivity : AppCompatActivity() {
 
     private fun insertPairOrSnippet(snippetId: String, open: String, close: String) {
         val editable = editorView.text ?: return
+        val start = editorView.selectionStart.coerceIn(0, editable.length)
+        val end = editorView.selectionEnd.coerceIn(start, editable.length)
+
+        // Si hay texto seleccionado, envolverlo directamente con el par.
+        if (end > start) {
+            val selected = editable.substring(start, end)
+            editable.replace(start, end, "$open$selected$close")
+            editorView.setSelection((start + open.length + selected.length).coerceIn(0, editable.length))
+            return
+        }
+
         val beforeLen = editable.length
         editorView.insertSnippet(snippetId)
         val afterEditable = editorView.text ?: return
         if (afterEditable.length == beforeLen) {
-            val start = editorView.selectionStart.coerceIn(0, afterEditable.length)
-            val end = editorView.selectionEnd.coerceIn(start, afterEditable.length)
-            val selected = afterEditable.substring(start, end)
-            afterEditable.replace(start, end, "$open$selected$close")
-            editorView.setSelection((start + open.length).coerceIn(0, afterEditable.length))
+            val pos = editorView.selectionStart.coerceIn(0, afterEditable.length)
+            afterEditable.replace(pos, pos, "$open$close")
+            editorView.setSelection((pos + open.length).coerceIn(0, afterEditable.length))
         }
     }
 
