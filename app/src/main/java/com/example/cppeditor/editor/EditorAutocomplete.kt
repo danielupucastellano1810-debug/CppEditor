@@ -55,10 +55,10 @@ class EditorAutocomplete(
 
         val text = editable.toString()
         val lang = editor.getLanguageSupport()
+        val lineStart = text.lastIndexOf('\n', selStart - 1) + 1
 
         // 1) Modo #include <...> en C++ / C
         if (lang.id == "cpp" || lang.id == "c") {
-            val lineStart = text.lastIndexOf('\n', selStart - 1) + 1
             val linePrefix = text.substring(lineStart, selStart)
             val incIdx = linePrefix.indexOf("#include")
             if (incIdx != -1) {
@@ -97,7 +97,7 @@ class EditorAutocomplete(
             }
         }
 
-        // 2) Rango completo del identificador bajo el cursor (evita dejar letras adelante)
+        // 2) Rango completo del identificador bajo el cursor
         var start = selStart
         while (start > 0 && FallbackSymbolSupport.isIdentChar(text[start - 1])) {
             start--
@@ -107,17 +107,26 @@ class EditorAutocomplete(
             end++
         }
 
+        var memberStart = selStart
+        while (memberStart > lineStart && FallbackSymbolSupport.isIdentChar(text[memberStart - 1])) {
+            memberStart--
+        }
+        val memberPrefix = text.substring(memberStart, selStart)
+
+        val isMemberAccess =
+            (memberStart >= lineStart + 1 && text[memberStart - 1] == '.') ||
+                (memberStart >= lineStart + 2 && text[memberStart - 2] == '-' && text[memberStart - 1] == '>')
+
         val prefix = text.substring(start, selStart)
-        val hasDotOrArrow = (selStart >= 1 && text[selStart - 1] == '.') ||
-            (selStart >= 2 && text[selStart - 2] == '-' && text[selStart - 1] == '>')
+        val activePrefix = if (isMemberAccess) memberPrefix else prefix
 
         val providerItems = lang.autocomplete.suggestions(text, selStart)
-        if (!hasDotOrArrow && prefix.length < 2 && providerItems.isEmpty()) {
+        if (!isMemberAccess && prefix.length < 2 && providerItems.isEmpty()) {
             dismiss()
             return
         }
 
-        val docEntries = if (!hasDotOrArrow && prefix.length >= 2) {
+        val docEntries = if (!isMemberAccess && prefix.length >= 2) {
             extractIdentifiers(text, prefix).map { word ->
                 SuggestionEntry(
                     label = word,
@@ -133,8 +142,8 @@ class EditorAutocomplete(
         }
 
         val langEntries = providerItems.map { item ->
-            val rStart = if (hasDotOrArrow) selStart else start
-            val rEnd = if (hasDotOrArrow) selStart else end
+            val rStart = if (isMemberAccess) memberStart else start
+            val rEnd = end
             SuggestionEntry(
                 label = item.label,
                 insertText = item.insertText ?: item.label,
@@ -148,15 +157,16 @@ class EditorAutocomplete(
         val merged = (langEntries + docEntries)
             .filter { entry ->
                 entry.label.isNotBlank() &&
-                    (hasDotOrArrow || entry.label != prefix) &&
-                    (prefix.isEmpty() || entry.label.startsWith(prefix, ignoreCase = true) ||
-                        entry.label.contains(prefix, ignoreCase = true))
+                    (isMemberAccess || entry.label != prefix) &&
+                    (activePrefix.isEmpty() ||
+                        entry.label.startsWith(activePrefix, ignoreCase = true) ||
+                        entry.label.contains(activePrefix, ignoreCase = true))
             }
             .distinctBy { it.label to it.insertText }
             .sortedWith(
                 compareBy<SuggestionEntry>(
-                    { !it.label.startsWith(prefix, ignoreCase = false) },
-                    { !it.label.startsWith(prefix, ignoreCase = true) },
+                    { !it.label.startsWith(activePrefix, ignoreCase = false) },
+                    { !it.label.startsWith(activePrefix, ignoreCase = true) },
                     { it.label.lowercase(Locale.ROOT) }
                 )
             )
