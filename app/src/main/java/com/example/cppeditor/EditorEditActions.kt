@@ -24,14 +24,18 @@ object EditorEditActions {
                 k++
             }
             val indent = indentBuilder.toString()
-            val prevChar = if (cursor >= 2) s[cursor - 2] else null
+            val prevLineContent = s.substring(prevLineStart, (cursor - 1).coerceAtLeast(prevLineStart)).trimEnd()
+            val prevChar = prevLineContent.lastOrNull()
             val nextChar = if (cursor < s.length) s[cursor] else null
+
+            val isColonBlockEntry = prevChar == ':' && !prevLineContent.endsWith("::")
+            val shouldIndentInside = prevChar == '{' || isColonBlockEntry
 
             setSuppressWatcher(true)
             try {
-                if (prevChar == '{') {
+                if (shouldIndentInside) {
                     val innerIndent = "$indent    "
-                    if (nextChar == '}') {
+                    if (prevChar == '{' && nextChar == '}') {
                         s.insert(cursor, "$innerIndent\n$indent")
                     } else {
                         s.insert(cursor, innerIndent)
