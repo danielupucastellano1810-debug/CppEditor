@@ -64,7 +64,16 @@ class EditorView @JvmOverloads constructor(
         editText = this,
         setSuppressWatcher = { suppressWatcher = it },
         isDisposed = { isDisposed },
-        postWhileActive = { delay, action -> postWhileActive(delay, action) }
+        postWhileActive = { delay, action -> postWhileActive(delay, action) },
+        onAfterSpansApplied = { editable ->
+            if (!isDisposed) {
+                val snapshot = editable.toString()
+                foldController.computeFoldMap(snapshot)
+                foldController.remapCollapsedFolds(snapshot)
+                foldController.applyFoldSpans(editable)
+                invalidate()
+            }
+        }
     )
 
     private val editorBgColor = Color.parseColor("#111419")
