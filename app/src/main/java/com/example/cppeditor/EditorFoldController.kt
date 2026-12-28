@@ -9,7 +9,6 @@ import android.text.Editable
 import android.text.Layout
 import android.text.Spanned
 import android.text.TextPaint
-import android.text.style.AbsoluteSizeSpan
 import android.text.style.LineHeightSpan
 import android.text.style.ReplacementSpan
 import android.widget.EditText
@@ -207,7 +206,6 @@ class EditorFoldController(
         editable.getSpans(0, editable.length, FoldCollapseSpan::class.java).forEach { editable.removeSpan(it) }
         editable.getSpans(0, editable.length, FoldHiddenLineSpan::class.java).forEach { editable.removeSpan(it) }
         editable.getSpans(0, editable.length, FoldCompactHeightSpan::class.java).forEach { editable.removeSpan(it) }
-        editable.getSpans(0, editable.length, FoldMicroSizeSpan::class.java).forEach { editable.removeSpan(it) }
     }
 
     fun applyFoldSpans(editable: Editable) {
@@ -257,25 +255,29 @@ class EditorFoldController(
                     )
                 }
 
+                val rangeStart = layout.getLineStart(startIdx + 1)
+                val rawRangeEnd = layout.getLineEnd(endIdx)
+                val rangeEnd = if (rawRangeEnd > rangeStart && content[rawRangeEnd - 1] == '\n') {
+                    rawRangeEnd - 1
+                } else {
+                    rawRangeEnd
+                }
+                if (rangeStart < rangeEnd) {
+                    editable.setSpan(
+                        FoldCompactHeightSpan(),
+                        rangeStart,
+                        rangeEnd,
+                        Spanned.SPAN_INCLUSIVE_EXCLUSIVE
+                    )
+                }
+
                 for (ln in (startIdx + 1)..endIdx) {
                     val lStart = layout.getLineStart(ln)
                     val rawEnd = layout.getLineEnd(ln)
                     val lEnd = if (rawEnd > lStart && content[rawEnd - 1] == '\n') rawEnd - 1 else rawEnd
                     if (lStart < lEnd) {
                         editable.setSpan(
-                            FoldMicroSizeSpan(),
-                            lStart,
-                            lEnd,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
-                        editable.setSpan(
                             FoldHiddenLineSpan(),
-                            lStart,
-                            lEnd,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
-                        editable.setSpan(
-                            FoldCompactHeightSpan(),
                             lStart,
                             lEnd,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
@@ -345,8 +347,6 @@ class EditorFoldController(
         for (i in 0 until safe) if (content[i] == '\n') line++
         return line
     }
-
-    private class FoldMicroSizeSpan : AbsoluteSizeSpan(1, false)
 
     private class FoldHiddenLineSpan : ReplacementSpan() {
         override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int = 0
