@@ -372,7 +372,7 @@ class MainActivity : AppCompatActivity() {
             QuickAction("PAREN", "()"),
             QuickAction("BRACKET", "[]"),
             QuickAction("QUOTE", "\"\""),
-            QuickAction("RENAME", "✎")
+            QuickAction("RENAME", iconRes = R.drawable.ic_rename_var)
         )
         quickBar.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         quickBar.adapter = QuickBarAdapter(items) { action ->
