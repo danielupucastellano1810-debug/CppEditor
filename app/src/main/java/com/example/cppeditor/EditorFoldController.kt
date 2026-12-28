@@ -5,9 +5,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.os.Build
 import android.text.Editable
 import android.text.Layout
 import android.text.Spanned
+import android.text.TextPaint
+import android.text.style.AbsoluteSizeSpan
 import android.text.style.LineHeightSpan
 import android.text.style.ReplacementSpan
 import android.widget.EditText
@@ -158,6 +161,7 @@ class EditorFoldController(
         editable.getSpans(0, editable.length, FoldCollapseSpan::class.java).forEach { editable.removeSpan(it) }
         editable.getSpans(0, editable.length, FoldHiddenLineSpan::class.java).forEach { editable.removeSpan(it) }
         editable.getSpans(0, editable.length, FoldCompactHeightSpan::class.java).forEach { editable.removeSpan(it) }
+        editable.getSpans(0, editable.length, FoldMicroSizeSpan::class.java).forEach { editable.removeSpan(it) }
     }
 
     fun applyFoldSpans(editable: Editable) {
@@ -203,6 +207,25 @@ class EditorFoldController(
                         ),
                         pillStart,
                         lineEndOffset,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+
+                // Compacta todas las líneas ocultas del bloque (cualquier startIdx..endIdx),
+                // incluyendo el salto de línea posterior a la última línea plegada si existe.
+                val firstHiddenStart = layout.getLineStart(startIdx + 1)
+                val rawLastHiddenEnd = layout.getLineEnd(endIdx)
+                val lastHiddenEnd = if (rawLastHiddenEnd < content.length && content[rawLastHiddenEnd] == '\n') {
+                    rawLastHiddenEnd + 1
+                } else {
+                    rawLastHiddenEnd
+                }
+
+                if (firstHiddenStart < lastHiddenEnd) {
+                    editable.setSpan(
+                        FoldMicroSizeSpan(),
+                        firstHiddenStart,
+                        lastHiddenEnd,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                 }
@@ -284,18 +307,39 @@ class EditorFoldController(
         return line
     }
 
+    private class FoldMicroSizeSpan : AbsoluteSizeSpan(1, false)
+
     private class FoldHiddenLineSpan : ReplacementSpan() {
         override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int = 0
         override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) = Unit
     }
 
-    private class FoldCompactHeightSpan : LineHeightSpan {
-        override fun chooseHeight(text: CharSequence?, start: Int, end: Int, spanstartv: Int, v: Int, fm: Paint.FontMetricsInt) {
+    private class FoldCompactHeightSpan : LineHeightSpan.WithDensity {
+        override fun chooseHeight(
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            spanstartv: Int,
+            v: Int,
+            fm: Paint.FontMetricsInt
+        ) {
             fm.ascent = 0
             fm.descent = 0
             fm.top = 0
             fm.bottom = 0
             fm.leading = 0
+        }
+
+        override fun chooseHeight(
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            spanstartv: Int,
+            v: Int,
+            fm: Paint.FontMetricsInt,
+            paint: TextPaint?
+        ) {
+            chooseHeight(text, start, end, spanstartv, v, fm)
         }
     }
 
