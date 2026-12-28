@@ -9,7 +9,6 @@ import android.text.Editable
 import android.text.Layout
 import android.text.Spanned
 import android.text.TextPaint
-import android.text.style.AbsoluteSizeSpan
 import android.text.style.LineHeightSpan
 import android.text.style.ReplacementSpan
 import android.widget.EditText
@@ -120,8 +119,8 @@ class EditorFoldController(
         val nextOffsets = HashSet<Int>()
 
         for (oldOffset in collapsedBraceOffsets) {
-            val searchStart = (oldOffset - 200).coerceAtLeast(0)
-            val searchEnd = (oldOffset + 200).coerceAtMost(content.length)
+            val searchStart = (oldOffset - 300).coerceAtLeast(0)
+            val searchEnd = (oldOffset + 300).coerceAtMost(content.length)
             var bestOffset = -1
             var bestDist = Int.MAX_VALUE
 
@@ -207,7 +206,6 @@ class EditorFoldController(
         editable.getSpans(0, editable.length, FoldCollapseSpan::class.java).forEach { editable.removeSpan(it) }
         editable.getSpans(0, editable.length, FoldHiddenLineSpan::class.java).forEach { editable.removeSpan(it) }
         editable.getSpans(0, editable.length, FoldCompactHeightSpan::class.java).forEach { editable.removeSpan(it) }
-        editable.getSpans(0, editable.length, FoldMicroSizeSpan::class.java).forEach { editable.removeSpan(it) }
     }
 
     fun applyFoldSpans(editable: Editable) {
@@ -219,7 +217,8 @@ class EditorFoldController(
             clearFoldSpans(editable)
             if (collapsedFoldStarts.isEmpty()) return
 
-            for (startLine in collapsedFoldStarts) {
+            val sortedStarts = collapsedFoldStarts.sorted()
+            for (startLine in sortedStarts) {
                 val endOffset = foldMap[startLine] ?: continue
                 if (endOffset !in content.indices) continue
                 val startIdx = (startLine - 1).coerceIn(0, layout.lineCount - 1)
@@ -257,26 +256,10 @@ class EditorFoldController(
                     )
                 }
 
-                val firstHiddenStart = layout.getLineStart(startIdx + 1)
-                val rawLastHiddenEnd = layout.getLineEnd(endIdx)
-                val lastHiddenEnd = if (rawLastHiddenEnd < content.length && content[rawLastHiddenEnd] == '\n') {
-                    rawLastHiddenEnd + 1
-                } else {
-                    rawLastHiddenEnd
-                }
-
-                if (firstHiddenStart < lastHiddenEnd) {
-                    editable.setSpan(
-                        FoldMicroSizeSpan(),
-                        firstHiddenStart,
-                        lastHiddenEnd,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                }
-
                 for (ln in (startIdx + 1)..endIdx) {
                     val lStart = layout.getLineStart(ln)
-                    val lEnd = layout.getLineEnd(ln)
+                    val rawEnd = layout.getLineEnd(ln)
+                    val lEnd = if (rawEnd > lStart && content[rawEnd - 1] == '\n') rawEnd - 1 else rawEnd
                     if (lStart < lEnd) {
                         editable.setSpan(
                             FoldHiddenLineSpan(),
@@ -322,10 +305,15 @@ class EditorFoldController(
 
         val halfSize = (markerPaint.textSize * 0.62f).coerceAtLeast(7f).toInt()
         val centerX = markerCenterX.toInt()
+        var lastDrawnTop = Float.NEGATIVE_INFINITY
 
         for (line in firstVisible..lastVisible) {
             val lineNumber = line + 1
             if (isLineHidden(lineNumber)) continue
+
+            val top = (padTop + layout.getLineTop(line) - scrollYPos).toFloat()
+            if (top - lastDrawnTop < 4f) continue
+            lastDrawnTop = top
 
             val baseline = (padTop + layout.getLineBaseline(line) - scrollYPos).toFloat()
             val paint = if (line == activeLine) activePaint else normalPaint
@@ -350,8 +338,6 @@ class EditorFoldController(
         for (i in 0 until safe) if (content[i] == '\n') line++
         return line
     }
-
-    private class FoldMicroSizeSpan : AbsoluteSizeSpan(1, false)
 
     private class FoldHiddenLineSpan : ReplacementSpan() {
         override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int = 0
