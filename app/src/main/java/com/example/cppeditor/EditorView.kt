@@ -1031,6 +1031,7 @@ class EditorView @JvmOverloads constructor(
         val viewRight = (scrollXPos + width).toFloat()
 
         for (line in firstVisible..lastVisible) {
+            if (foldController.isLineHidden(line + 1)) continue
             val diagColor = diagnosticLineColors[line + 1] ?: continue
             diagnosticBgPaint.color = (diagColor and 0x00FFFFFF) or 0x30000000
             canvas.drawRect(
@@ -1063,6 +1064,7 @@ class EditorView @JvmOverloads constructor(
         }
 
         for (line in firstVisible..lastVisible) {
+            if (foldController.isLineHidden(line + 1)) continue
             val indent = getLineIndentLevel(layout, contentText, line)
             if (indent <= 0) continue
             val lineTop = (padTop + layout.getLineTop(line)).toFloat()
