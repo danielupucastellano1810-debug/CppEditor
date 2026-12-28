@@ -19,7 +19,8 @@ class EditorSyntaxController(
     private val editText: EditText,
     private val setSuppressWatcher: (Boolean) -> Unit,
     private val isDisposed: () -> Boolean,
-    private val postWhileActive: (Long, () -> Unit) -> Unit
+    private val postWhileActive: (Long, () -> Unit) -> Unit,
+    private val onAfterSpansApplied: ((Editable) -> Unit)? = null
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val executorLock = Any()
@@ -160,6 +161,7 @@ class EditorSyntaxController(
         } finally {
             setSuppressWatcher(false)
         }
+        onAfterSpansApplied?.invoke(editable)
     }
 
     private fun applyRange(
@@ -193,6 +195,7 @@ class EditorSyntaxController(
         } finally {
             setSuppressWatcher(false)
         }
+        onAfterSpansApplied?.invoke(editable)
     }
 
     private class SyntaxColorSpan(color: Int) : ForegroundColorSpan(color)
