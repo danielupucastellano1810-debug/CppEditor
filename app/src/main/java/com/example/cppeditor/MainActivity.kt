@@ -247,11 +247,6 @@ class MainActivity : AppCompatActivity() {
         updateStatusBar()
     }
 
-    private fun findDrawableId(name: String): Int {
-        val id = resources.getIdentifier(name, "drawable", packageName)
-        return if (id != 0) id else R.drawable.ic_cpp
-    }
-
     private fun resolveLanguageIconRes(fileName: String, language: LanguageSupport): Int {
         val lower = fileName.lowercase(Locale.ROOT)
         val candidate = when {
@@ -270,11 +265,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyPressFeedback(view: View) {
         view.isClickable = true
-        val pressDrawable = runCatching {
-            ContextCompat.getDrawable(this, R.drawable.bg_button)
-        }.getOrNull()
-        if (pressDrawable != null && view.foreground == null) {
-            view.foreground = pressDrawable
+        if (view.foreground == null) {
+            val attrs = intArrayOf(android.R.attr.selectableItemBackgroundBorderless)
+            val typedArray = obtainStyledAttributes(attrs)
+            val ripple = typedArray.getDrawable(0)
+            typedArray.recycle()
+            if (ripple != null) {
+                view.foreground = ripple
+            }
         }
         view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
