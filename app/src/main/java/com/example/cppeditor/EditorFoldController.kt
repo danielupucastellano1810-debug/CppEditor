@@ -255,22 +255,6 @@ class EditorFoldController(
                     )
                 }
 
-                val rangeStart = layout.getLineStart(startIdx + 1)
-                val rawRangeEnd = layout.getLineEnd(endIdx)
-                val rangeEnd = if (rawRangeEnd > rangeStart && content[rawRangeEnd - 1] == '\n') {
-                    rawRangeEnd - 1
-                } else {
-                    rawRangeEnd
-                }
-                if (rangeStart < rangeEnd) {
-                    editable.setSpan(
-                        FoldCompactHeightSpan(),
-                        rangeStart,
-                        rangeEnd,
-                        Spanned.SPAN_INCLUSIVE_EXCLUSIVE
-                    )
-                }
-
                 for (ln in (startIdx + 1)..endIdx) {
                     val lStart = layout.getLineStart(ln)
                     val rawEnd = layout.getLineEnd(ln)
@@ -278,6 +262,12 @@ class EditorFoldController(
                     if (lStart < lEnd) {
                         editable.setSpan(
                             FoldHiddenLineSpan(),
+                            lStart,
+                            lEnd,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                        editable.setSpan(
+                            FoldCompactHeightSpan(),
                             lStart,
                             lEnd,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
@@ -314,6 +304,7 @@ class EditorFoldController(
 
         val halfSize = (markerPaint.textSize * 0.62f).coerceAtLeast(7f).toInt()
         val centerX = markerCenterX.toInt()
+        val minLineGap = (normalPaint.fontSpacing * 0.75f).coerceAtLeast(10f)
         var lastDrawnTop = Float.NEGATIVE_INFINITY
 
         for (line in firstVisible..lastVisible) {
@@ -321,7 +312,7 @@ class EditorFoldController(
             if (isLineHidden(lineNumber)) continue
 
             val top = (padTop + layout.getLineTop(line) - scrollYPos).toFloat()
-            if (top - lastDrawnTop < 4f) continue
+            if (top - lastDrawnTop < minLineGap) continue
             lastDrawnTop = top
 
             val baseline = (padTop + layout.getLineBaseline(line) - scrollYPos).toFloat()
