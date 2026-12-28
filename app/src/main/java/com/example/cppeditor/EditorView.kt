@@ -857,7 +857,7 @@ class EditorView @JvmOverloads constructor(
         val gen = ++decorationGeneration
 
         foldController.computeFoldMap(snapshot)
-        foldController.recomputeHiddenLines(snapshot)
+        foldController.remapCollapsedFolds(snapshot)
         bracketMatcher.findPairNear(snapshot, selectionStart.coerceIn(0, snapshot.length))
         bracketMatcher.applySpans(editable, { suppressWatcher = it }, { gen == decorationGeneration })
         foldController.applyFoldSpans(editable)
