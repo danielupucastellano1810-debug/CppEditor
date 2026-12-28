@@ -58,6 +58,12 @@ class MainActivity : AppCompatActivity() {
         private const val SHARED_TERMUX_DIR = "/storage/emulated/0/BraceCode"
         private const val TERMUX_EXEC_BIN = "\$HOME/.cache/brace_app_out"
         private const val TERMUX_OBJ_CACHE_DIR = "\$HOME/.cache/brace_obj"
+
+        private const val STATE_TABS_JSON = "state_tabs_json"
+        private const val STATE_ACTIVE_TAB_INDEX = "state_active_tab_index"
+        private const val STATE_TREE_URI = "state_tree_uri"
+        private const val STATE_ROOT_DIR = "state_root_dir"
+        private const val STATE_CONSOLE_TEXT = "state_console_text"
     }
 
     private enum class BuildProfile(val label: String, val flags: String) {
@@ -229,8 +235,10 @@ class MainActivity : AppCompatActivity() {
         setupButtons()
         setupBackHandler()
 
-        currentTreeUri = getSavedTreeUriPref()
-        val savedRoot = getSavedRootDirPref()
+        currentTreeUri = savedInstanceState?.getString(STATE_TREE_URI)?.let(Uri::parse)
+            ?: getSavedTreeUriPref()
+        val savedRoot = savedInstanceState?.getString(STATE_ROOT_DIR)?.let(::File)
+            ?: getSavedRootDirPref()
         if (currentTreeUri == null && savedRoot != null && savedRoot.exists() && savedRoot.isDirectory) {
             currentRootDir = savedRoot
             expandedDirs.add(savedRoot.absolutePath)
@@ -238,13 +246,108 @@ class MainActivity : AppCompatActivity() {
         refreshExplorer()
         updateConsoleProfileTitle()
 
-        val initialCode = "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code Black\" << std::endl;\n    return 0;\n}\n"
-        openVirtualTab("main.cpp", initialCode)
-        runLocalDiagnostics()
+        val restored = restoreTabsFromInstanceState(savedInstanceState)
+        if (!restored) {
+            val initialCode = "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code Black\" << std::endl;\n    return 0;\n}\n"
+            openVirtualTab("main.cpp", initialCode)
+        }
+
+        val savedConsole = savedInstanceState?.getString(STATE_CONSOLE_TEXT)
+        if (!savedConsole.isNullOrEmpty()) {
+            tvConsoleOutput.text = ""
+            appendConsole(savedConsole)
+        }
+
+        refreshEditorHighlightingAndDiagnostics()
 
         refreshTermuxStatus()
         startTermuxPolling()
         updateStatusBar()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        syncActiveTabState()
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_TABS_JSON, serializeTabsToJson())
+        outState.putInt(STATE_ACTIVE_TAB_INDEX, activeTabIndex)
+        outState.putString(STATE_TREE_URI, currentTreeUri?.toString())
+        outState.putString(STATE_ROOT_DIR, currentRootDir?.absolutePath)
+        outState.putString(STATE_CONSOLE_TEXT, tvConsoleOutput.text?.toString().orEmpty())
+    }
+
+    private fun syncActiveTabState() {
+        if (activeTabIndex in openTabs.indices) {
+            val tab = openTabs[activeTabIndex]
+            tab.content = editorView.text?.toString() ?: tab.content
+            tab.cursorPos = editorView.selectionStart.coerceAtLeast(0)
+        }
+    }
+
+    private fun serializeTabsToJson(): String {
+        val arr = org.json.JSONArray()
+        for (tab in openTabs) {
+            val obj = org.json.JSONObject().apply {
+                put("key", tab.key)
+                put("title", tab.title)
+                put("uri", tab.uri?.toString() ?: "")
+                put("localFile", tab.localFile?.absolutePath ?: "")
+                put("content", tab.content)
+                put("modified", tab.modified)
+                put("cursorPos", tab.cursorPos)
+            }
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    private fun restoreTabsFromInstanceState(savedInstanceState: Bundle?): Boolean {
+        val rawJson = savedInstanceState?.getString(STATE_TABS_JSON) ?: return false
+        val arr = runCatching { org.json.JSONArray(rawJson) }.getOrNull() ?: return false
+        if (arr.length() == 0) return false
+
+        openTabs.clear()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val title = obj.optString("title", "main.cpp")
+            val key = obj.optString("key", "virtual:$title")
+            val uriStr = obj.optString("uri", "")
+            val fileStr = obj.optString("localFile", "")
+            val content = obj.optString("content", "")
+            val modified = obj.optBoolean("modified", false)
+            val cursorPos = obj.optInt("cursorPos", 0)
+
+            openTabs.add(
+                OpenTab(
+                    key = key,
+                    title = title,
+                    uri = uriStr.takeIf { it.isNotBlank() }?.let(Uri::parse),
+                    localFile = fileStr.takeIf { it.isNotBlank() }?.let(::File),
+                    content = content,
+                    modified = modified,
+                    cursorPos = cursorPos
+                )
+            )
+        }
+        if (openTabs.isEmpty()) return false
+
+        val targetIndex = savedInstanceState.getInt(STATE_ACTIVE_TAB_INDEX, 0)
+            .coerceIn(0, openTabs.lastIndex)
+        activeTabIndex = -1
+        switchToTab(targetIndex)
+        return true
+    }
+
+    private fun refreshEditorHighlightingAndDiagnostics() {
+        runLocalDiagnostics()
+        editorView.post {
+            val currentText = editorView.text
+            if (currentText != null && currentText.isNotEmpty()) {
+                val lang = openTabs.getOrNull(activeTabIndex)?.language
+                    ?: LanguageRegistry.forFileName(tvActiveFile.text?.toString().orEmpty())
+                editorView.setLanguageSupport(lang)
+            }
+            editorView.invalidate()
+        }
     }
 
     private fun resolveLanguageIconRes(fileName: String, language: LanguageSupport): Int {
@@ -395,6 +498,7 @@ class MainActivity : AppCompatActivity() {
                     showRenameSymbolDialog(initial)
                 }
             }
+            refreshEditorHighlightingAndDiagnostics()
         }
     }
 
@@ -714,7 +818,7 @@ class MainActivity : AppCompatActivity() {
         } else if (currentRootDir != null) {
             refreshExplorer()
         }
-        runLocalDiagnostics()
+        refreshEditorHighlightingAndDiagnostics()
         updateStatusBar()
     }
 
