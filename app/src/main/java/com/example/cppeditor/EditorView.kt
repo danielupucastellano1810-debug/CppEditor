@@ -459,9 +459,39 @@ class EditorView @JvmOverloads constructor(
         return true
     }
 
+    private fun setSelectionSilently(pos: Int) {
+        val len = text?.length ?: return
+        val safe = pos.coerceIn(0, len)
+        suppressWatcher = true
+        try {
+            setSelection(safe)
+        } finally {
+            suppressWatcher = false
+        }
+    }
+
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
         if (!editorInitialized || isDisposed) return
+
+        val content = text?.toString() ?: ""
+        val safePos = selStart.coerceIn(0, content.length)
+        val currentLayout = layout
+        if (currentLayout != null && !suppressWatcher && selStart == selEnd) {
+            val line = currentLayout.getLineForOffset(safePos) + 1
+            if (foldController.isLineHidden(line)) {
+                var targetLine = line - 1
+                while (targetLine > 1 && foldController.isLineHidden(targetLine)) {
+                    targetLine--
+                }
+                val lineIdx = (targetLine - 1).coerceIn(0, currentLayout.lineCount - 1)
+                val targetPos = currentLayout.getLineStart(lineIdx)
+                setSelectionSilently(targetPos)
+                notifyCursorPosition(targetPos)
+                return
+            }
+        }
+
         notifyCursorPosition(selStart)
         if (!suppressWatcher && !isTyping) {
             historyManager.breakBlock()
