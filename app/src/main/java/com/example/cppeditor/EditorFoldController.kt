@@ -113,7 +113,12 @@ class EditorFoldController(
         collapsedFoldStarts.retainAll(validStarts)
     }
 
-    fun toggleFold(foldStartLine: Int, onBeforeLayoutReset: () -> Unit, onAfterLayoutReset: () -> Unit) {
+    fun toggleFold(
+        foldStartLine: Int,
+        onBeforeLayoutReset: () -> Unit,
+        onAfterLayoutReset: () -> Unit,
+        onAfterFoldChanged: (() -> Unit)? = null
+    ) {
         if (!foldMap.containsKey(foldStartLine)) return
         if (collapsedFoldStarts.contains(foldStartLine)) {
             collapsedFoldStarts.remove(foldStartLine)
@@ -133,7 +138,7 @@ class EditorFoldController(
             clearFoldSpans(editable)
             editText.setText(editable, BufferType.EDITABLE)
             val fresh = editText.text ?: return
-            fresh.clearSpans() // opcional si no quieres perder otros spans; mejor limpiar solo fold abajo
+            clearFoldSpans(fresh)
             editText.setSelection(selStart, selEnd)
         } finally {
             setSuppressWatcher(false)
@@ -143,6 +148,7 @@ class EditorFoldController(
             val current = editText.text ?: return@post
             applyFoldSpans(current)
             onAfterLayoutReset()
+            onAfterFoldChanged?.invoke()
             editText.requestLayout()
             editText.invalidate()
         }
