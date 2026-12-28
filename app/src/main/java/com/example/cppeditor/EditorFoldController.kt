@@ -5,7 +5,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
-import android.os.Build
 import android.text.Editable
 import android.text.Layout
 import android.text.Spanned
@@ -14,15 +13,17 @@ import android.text.style.AbsoluteSizeSpan
 import android.text.style.LineHeightSpan
 import android.text.style.ReplacementSpan
 import android.widget.EditText
-import android.widget.TextView.BufferType
 import androidx.core.content.ContextCompat
+import kotlin.math.abs
 
 class EditorFoldController(
     private val editText: EditText,
     private val setSuppressWatcher: (Boolean) -> Unit
 ) {
     private val foldMap = HashMap<Int, Int>()
+    private val lineToBraceOffset = HashMap<Int, Int>()
     private val collapsedFoldStarts = HashSet<Int>()
+    private val collapsedBraceOffsets = HashSet<Int>()
     private val hiddenLines = HashSet<Int>()
 
     private val foldPillBgColor = Color.parseColor("#162338")
@@ -39,7 +40,9 @@ class EditorFoldController(
 
     fun clear() {
         foldMap.clear()
+        lineToBraceOffset.clear()
         collapsedFoldStarts.clear()
+        collapsedBraceOffsets.clear()
         hiddenLines.clear()
     }
 
@@ -49,7 +52,9 @@ class EditorFoldController(
 
     fun computeFoldMap(content: String) {
         foldMap.clear()
-        val stack = ArrayDeque<Int>()
+        lineToBraceOffset.clear()
+        val lineStack = ArrayDeque<Int>()
+        val offsetStack = ArrayDeque<Int>()
         val n = content.length
         var line = 1
         var i = 0
@@ -87,11 +92,16 @@ class EditorFoldController(
             if (c == '\'') { inChar = true; i++; continue }
 
             if (c == '{') {
-                stack.addLast(line)
+                lineStack.addLast(line)
+                offsetStack.addLast(i)
             } else if (c == '}') {
-                if (stack.isNotEmpty()) {
-                    val openLine = stack.removeLast()
-                    if (line > openLine) foldMap[openLine] = i
+                if (lineStack.isNotEmpty()) {
+                    val openLine = lineStack.removeLast()
+                    val openOffset = offsetStack.removeLast()
+                    if (line > openLine) {
+                        foldMap[openLine] = i
+                        lineToBraceOffset[openLine] = openOffset
+                    }
                 }
             }
             if (c == '\n') line++
@@ -99,21 +109,66 @@ class EditorFoldController(
         }
     }
 
+    fun remapCollapsedFolds(content: String) {
+        if (collapsedBraceOffsets.isEmpty()) {
+            collapsedFoldStarts.clear()
+            hiddenLines.clear()
+            return
+        }
+
+        val nextStarts = HashSet<Int>()
+        val nextOffsets = HashSet<Int>()
+
+        for (oldOffset in collapsedBraceOffsets) {
+            val searchStart = (oldOffset - 200).coerceAtLeast(0)
+            val searchEnd = (oldOffset + 200).coerceAtMost(content.length)
+            var bestOffset = -1
+            var bestDist = Int.MAX_VALUE
+
+            for (i in searchStart until searchEnd) {
+                if (content[i] == '{') {
+                    val d = abs(i - oldOffset)
+                    if (d < bestDist) {
+                        bestDist = d
+                        bestOffset = i
+                    }
+                }
+            }
+
+            if (bestOffset != -1) {
+                val newLine = lineForOffset(content, bestOffset) + 1
+                if (foldMap.containsKey(newLine)) {
+                    nextStarts.add(newLine)
+                    nextOffsets.add(lineToBraceOffset[newLine] ?: bestOffset)
+                }
+            }
+        }
+
+        collapsedFoldStarts.clear()
+        collapsedFoldStarts.addAll(nextStarts)
+        collapsedBraceOffsets.clear()
+        collapsedBraceOffsets.addAll(nextOffsets)
+        recomputeHiddenLines(content)
+    }
+
     fun recomputeHiddenLines(content: String) {
         hiddenLines.clear()
         if (collapsedFoldStarts.isEmpty()) return
 
         val validStarts = HashSet<Int>()
+        val validOffsets = HashSet<Int>()
         for (startLine in collapsedFoldStarts) {
             val endOffset = foldMap[startLine] ?: continue
             if (endOffset !in content.indices) continue
             val endLine = lineForOffset(content, endOffset) + 1
             if (endLine > startLine) {
                 validStarts.add(startLine)
+                lineToBraceOffset[startLine]?.let { validOffsets.add(it) }
                 for (ln in (startLine + 1)..endLine) hiddenLines.add(ln)
             }
         }
         collapsedFoldStarts.retainAll(validStarts)
+        collapsedBraceOffsets.retainAll(validOffsets)
     }
 
     fun toggleFold(
@@ -123,10 +178,14 @@ class EditorFoldController(
         onAfterFoldChanged: (() -> Unit)? = null
     ) {
         if (!foldMap.containsKey(foldStartLine)) return
+
+        val braceOffset = lineToBraceOffset[foldStartLine]
         if (collapsedFoldStarts.contains(foldStartLine)) {
             collapsedFoldStarts.remove(foldStartLine)
+            if (braceOffset != null) collapsedBraceOffsets.remove(braceOffset)
         } else {
             collapsedFoldStarts.add(foldStartLine)
+            if (braceOffset != null) collapsedBraceOffsets.add(braceOffset)
         }
 
         val editable = editText.text ?: return
@@ -136,25 +195,12 @@ class EditorFoldController(
         val selEnd = editText.selectionEnd.coerceIn(selStart, editable.length)
 
         onBeforeLayoutReset()
-        setSuppressWatcher(true)
-        try {
-            clearFoldSpans(editable)
-            editText.setText(editable, BufferType.EDITABLE)
-            val fresh = editText.text ?: return
-            clearFoldSpans(fresh)
-            editText.setSelection(selStart, selEnd)
-        } finally {
-            setSuppressWatcher(false)
-        }
-
-        editText.post {
-            val current = editText.text ?: return@post
-            applyFoldSpans(current)
-            onAfterLayoutReset()
-            onAfterFoldChanged?.invoke()
-            editText.requestLayout()
-            editText.invalidate()
-        }
+        applyFoldSpans(editable)
+        editText.setSelection(selStart, selEnd)
+        onAfterLayoutReset()
+        onAfterFoldChanged?.invoke()
+        editText.requestLayout()
+        editText.invalidate()
     }
 
     private fun clearFoldSpans(editable: Editable) {
@@ -211,8 +257,6 @@ class EditorFoldController(
                     )
                 }
 
-                // Compacta todas las líneas ocultas del bloque (cualquier startIdx..endIdx),
-                // incluyendo el salto de línea posterior a la última línea plegada si existe.
                 val firstHiddenStart = layout.getLineStart(startIdx + 1)
                 val rawLastHiddenEnd = layout.getLineEnd(endIdx)
                 val lastHiddenEnd = if (rawLastHiddenEnd < content.length && content[rawLastHiddenEnd] == '\n') {
