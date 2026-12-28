@@ -450,6 +450,10 @@ class EditorView @JvmOverloads constructor(
                 }
                 syntaxController.schedule(40L)
                 updateGutterWidth()
+            },
+            onAfterFoldChanged = {
+                syntaxController.schedule(0L)
+                scheduleDecorations()
             }
         )
         return true
