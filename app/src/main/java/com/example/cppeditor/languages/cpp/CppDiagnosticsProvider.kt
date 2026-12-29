@@ -4,6 +4,11 @@ import com.example.cppeditor.language.DiagnosticSpan
 import com.example.cppeditor.language.DiagnosticsProvider
 
 class CppDiagnosticsProvider : DiagnosticsProvider {
+    private data class BraceEntry(
+        val openLine: Int,
+        val isInitializer: Boolean
+    )
+
     private data class AggregateBlock(
         val kind: String, // "struct" o "class"
         val openLine: Int,
@@ -33,7 +38,7 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
             }
         }
 
-        val braceStack = ArrayDeque<Int>()
+        val braceStack = ArrayDeque<BraceEntry>()
         val aggregateStack = ArrayDeque<AggregateBlock>()
         var pendingAggregateKind: String? = null
         var pendingAggregateLine = -1
@@ -41,6 +46,7 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
         var parenBalance = 0
         var bracketBalance = 0
         var inBlockComment = false
+        var multiLineCallPendingSemi = false
 
         lines.forEachIndexed { idx, rawLine ->
             val lineNum = idx + 1
@@ -48,19 +54,27 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
 
             if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
 
-            // Solo tipos struct/class (nunca variables como "int mi_array = {")
             val aggMatch = aggregateStartRegex.find(line)
             if (aggMatch != null && !line.contains(";") && !line.contains("=")) {
                 pendingAggregateKind = aggMatch.groupValues[1]
                 pendingAggregateLine = lineNum
             }
 
+            val lineHasInitializerBrace =
+                line.contains("=") && line.contains("{") &&
+                    !line.trimStart().startsWith("struct ") &&
+                    !line.trimStart().startsWith("class ")
+
+            val prevParenBalance = parenBalance
             var closedAggregateOnLine = false
+            var closedInitializerOnLine = false
 
             for (ch in line) {
                 when (ch) {
                     '{' -> {
-                        braceStack.addLast(lineNum)
+                        val isInit = pendingAggregateKind == null &&
+                            (lineHasInitializerBrace || (braceStack.isNotEmpty() && braceStack.last().isInitializer))
+                        braceStack.addLast(BraceEntry(openLine = lineNum, isInitializer = isInit))
                         if (pendingAggregateKind != null) {
                             aggregateStack.addLast(
                                 AggregateBlock(
@@ -78,7 +92,7 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
                             diagnostics.add(DiagnosticSpan(lineNum, DiagnosticSpan.Severity.ERROR, "Llave '}' sobrante"))
                         } else {
                             val depthBeforePop = braceStack.size
-                            braceStack.removeLast()
+                            val entry = braceStack.removeLast()
                             if (aggregateStack.isNotEmpty() && aggregateStack.last().braceDepth == depthBeforePop) {
                                 val agg = aggregateStack.removeLast()
                                 val trimmedAfterBrace = line.substringAfterLast('}').trim()
@@ -89,6 +103,18 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
                                             lineNum,
                                             DiagnosticSpan.Severity.ERROR,
                                             "Falta ';' al cerrar ${agg.kind}"
+                                        )
+                                    )
+                                }
+                            } else if (entry.isInitializer) {
+                                val trimmedAfterBrace = line.substringAfterLast('}').trim()
+                                if (!trimmedAfterBrace.endsWith(";") && !trimmedAfterBrace.endsWith(",")) {
+                                    closedInitializerOnLine = true
+                                    diagnostics.add(
+                                        DiagnosticSpan(
+                                            lineNum,
+                                            DiagnosticSpan.Severity.ERROR,
+                                            "Falta ';' al cerrar inicialización"
                                         )
                                     )
                                 }
@@ -108,7 +134,26 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
                 }
             }
 
-            // Si hay delimitadores abiertos al final de la línea, la sentencia continúa abajo
+            if (prevParenBalance > 0 && line.contains(")")) {
+                multiLineCallPendingSemi = true
+            }
+
+            val closedMultiLineCallOnLine =
+                multiLineCallPendingSemi &&
+                    parenBalance == 0 &&
+                    !line.endsWith(";") &&
+                    !line.endsWith("{") &&
+                    !line.endsWith(",") &&
+                    !line.contains(") {") &&
+                    !line.endsWith("){")
+
+            if (closedMultiLineCallOnLine) {
+                diagnostics.add(DiagnosticSpan(lineNum, DiagnosticSpan.Severity.ERROR, "Posible ';' faltante"))
+                multiLineCallPendingSemi = false
+            } else if (parenBalance == 0 && line.endsWith(";")) {
+                multiLineCallPendingSemi = false
+            }
+
             val hasOpenDelimiter = parenBalance > 0 || bracketBalance > 0 || line.endsWith("{")
 
             val isBlockHeader = line.endsWith("{") && (
@@ -132,6 +177,8 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
                     line.endsWith("\\") ||
                     line.endsWith(",") ||
                     closedAggregateOnLine ||
+                    closedInitializerOnLine ||
+                    closedMultiLineCallOnLine ||
                     isBlockHeader ||
                     line.startsWith("template<") ||
                     line.startsWith("using namespace ") ||
@@ -157,7 +204,7 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
                 diagnostics.add(DiagnosticSpan(lineNum, DiagnosticSpan.Severity.ERROR, "Posible ';' faltante"))
             }
 
-            if (!line.endsWith("{") && parenBalance == 0) {
+            if (!line.endsWith("{") && parenBalance == 0 && !multiLineCallPendingSemi) {
                 Regex("""\b([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)""").findAll(line).forEach { call ->
                     val name = call.groupValues[1]
                     val expected = signatures[name] ?: return@forEach
@@ -177,8 +224,8 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
         }
 
         while (braceStack.isNotEmpty()) {
-            val openLine = braceStack.removeLast()
-            diagnostics.add(DiagnosticSpan(openLine, DiagnosticSpan.Severity.ERROR, "Llave '{' sin cerrar"))
+            val entry = braceStack.removeLast()
+            diagnostics.add(DiagnosticSpan(entry.openLine, DiagnosticSpan.Severity.ERROR, "Llave '{' sin cerrar"))
         }
         if (parenBalance > 0 && lines.isNotEmpty()) {
             diagnostics.add(DiagnosticSpan(lines.size, DiagnosticSpan.Severity.ERROR, "Falta cerrar '('"))
