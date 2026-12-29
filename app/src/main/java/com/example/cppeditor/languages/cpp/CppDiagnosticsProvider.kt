@@ -13,7 +13,7 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
     private val funcDefRegex = Regex(
         """^\s*(?:[\w:*&<>\s]+?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^()]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{"""
     )
-    private val aggregateStartRegex = Regex("""\b(struct|class)\s+[A-Za-z_][A-Za-z0-9_]*\b""")
+    private val aggregateStartRegex = Regex("""^\s*(?:template\s*<[^>]*>\s*)?(struct|class)\s+[A-Za-z_][A-Za-z0-9_]*\b""")
     private val controlKeywords = setOf("if", "for", "while", "switch", "catch")
     private val validColonLabelRegex = Regex(
         """^(case\b.+:|default:|public:|private:|protected:|[A-Za-z_][A-Za-z0-9_]*:)$"""
@@ -48,31 +48,25 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
 
             if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
 
-            // Detectar inicio de struct / class (puede abrir '{' en la misma línea o en la siguiente)
+            // Solo tipos struct/class (nunca variables como "int mi_array = {")
             val aggMatch = aggregateStartRegex.find(line)
-            if (aggMatch != null && !line.endsWith(";")) {
-                val kind = aggMatch.groupValues[1]
-                // Evitar forward declarations como "class Foo;"
-                if (!line.contains(";") || line.contains("{")) {
-                    pendingAggregateKind = kind
-                    pendingAggregateLine = lineNum
-                }
+            if (aggMatch != null && !line.contains(";") && !line.contains("=")) {
+                pendingAggregateKind = aggMatch.groupValues[1]
+                pendingAggregateLine = lineNum
             }
 
-            var currentDepth = braceStack.size
             var closedAggregateOnLine = false
 
             for (ch in line) {
                 when (ch) {
                     '{' -> {
                         braceStack.addLast(lineNum)
-                        currentDepth = braceStack.size
                         if (pendingAggregateKind != null) {
                             aggregateStack.addLast(
                                 AggregateBlock(
                                     kind = pendingAggregateKind!!,
                                     openLine = pendingAggregateLine,
-                                    braceDepth = currentDepth
+                                    braceDepth = braceStack.size
                                 )
                             )
                             pendingAggregateKind = null
@@ -114,6 +108,9 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
                 }
             }
 
+            // Si hay delimitadores abiertos al final de la línea, la sentencia continúa abajo
+            val hasOpenDelimiter = parenBalance > 0 || bracketBalance > 0 || line.endsWith("{")
+
             val isBlockHeader = line.endsWith("{") && (
                 line.startsWith("namespace ") ||
                     line.startsWith("class ") ||
@@ -128,7 +125,8 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
             val isValidColonLabel = validColonLabelRegex.matches(line)
 
             val isControlOrLabel =
-                line.endsWith(";") ||
+                hasOpenDelimiter ||
+                    line.endsWith(";") ||
                     isValidColonLabel ||
                     isRangeForHeader ||
                     line.endsWith("\\") ||
@@ -159,7 +157,7 @@ class CppDiagnosticsProvider : DiagnosticsProvider {
                 diagnostics.add(DiagnosticSpan(lineNum, DiagnosticSpan.Severity.ERROR, "Posible ';' faltante"))
             }
 
-            if (!line.endsWith("{")) {
+            if (!line.endsWith("{") && parenBalance == 0) {
                 Regex("""\b([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)""").findAll(line).forEach { call ->
                     val name = call.groupValues[1]
                     val expected = signatures[name] ?: return@forEach
