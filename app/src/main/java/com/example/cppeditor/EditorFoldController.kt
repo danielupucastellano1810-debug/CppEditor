@@ -11,6 +11,7 @@ import android.text.Spanned
 import android.text.TextPaint
 import android.text.style.LineHeightSpan
 import android.text.style.ReplacementSpan
+import android.text.style.UpdateLayout
 import android.widget.EditText
 import androidx.core.content.ContextCompat
 import kotlin.math.abs
@@ -208,9 +209,19 @@ class EditorFoldController(
         editable.getSpans(0, editable.length, FoldCompactHeightSpan::class.java).forEach { editable.removeSpan(it) }
     }
 
+    private fun computeLineStarts(content: String): IntArray {
+        val starts = ArrayList<Int>()
+        starts.add(0)
+        for (i in content.indices) {
+            if (content[i] == '\n') starts.add(i + 1)
+        }
+        return starts.toIntArray()
+    }
+
     fun applyFoldSpans(editable: Editable) {
-        val layout = editText.layout ?: return
         val content = editable.toString()
+        val lineStarts = computeLineStarts(content)
+        val lastLineIdx = lineStarts.lastIndex
 
         setSuppressWatcher(true)
         try {
@@ -220,12 +231,14 @@ class EditorFoldController(
             for (startLine in collapsedFoldStarts.sorted()) {
                 val endOffset = foldMap[startLine] ?: continue
                 if (endOffset !in content.indices) continue
-                val startIdx = (startLine - 1).coerceIn(0, layout.lineCount - 1)
-                val endIdx = lineForOffset(content, endOffset).coerceIn(startIdx, layout.lineCount - 1)
+
+                val startIdx = (startLine - 1).coerceIn(0, lastLineIdx)
+                val endIdx = lineForOffset(content, endOffset).coerceIn(startIdx, lastLineIdx)
                 if (endIdx <= startIdx) continue
 
-                val lineStartOffset = layout.getLineStart(startIdx).coerceIn(0, content.length)
-                val rawLineEndOffset = layout.getLineEnd(startIdx).coerceIn(lineStartOffset, content.length)
+                val lineStartOffset = lineStarts[startIdx].coerceIn(0, content.length)
+                val rawLineEndOffset = lineStarts.getOrElse(startIdx + 1) { content.length }
+                    .coerceIn(lineStartOffset, content.length)
                 val lineEndOffset = if (rawLineEndOffset > lineStartOffset && content[rawLineEndOffset - 1] == '\n') {
                     rawLineEndOffset - 1
                 } else {
@@ -255,30 +268,28 @@ class EditorFoldController(
                     )
                 }
 
-                // Líneas ocultas: el ReplacementSpan oculta el texto SIN incluir el '\n',
-                // pero el LineHeightSpan DEBE cubrir el '\n' para que la altura se colapse a 0.
                 for (ln in (startIdx + 1)..endIdx) {
-                    val lStart = layout.getLineStart(ln).coerceIn(0, content.length)
-                    val rawEnd = layout.getLineEnd(ln).coerceIn(lStart, content.length)
+                    val lStart = lineStarts[ln].coerceIn(0, content.length)
+                    val rawEnd = lineStarts.getOrElse(ln + 1) { content.length }
+                        .coerceIn(lStart, content.length)
                     val textEnd = if (rawEnd > lStart && content[rawEnd - 1] == '\n') rawEnd - 1 else rawEnd
 
-                    // Ocultar el texto visible de la línea (sin tocar el salto de línea)
-                    if (lStart < textEnd) {
-                        editable.setSpan(
-                            FoldHiddenLineSpan(),
-                            lStart,
-                            textEnd,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
-                    }
-
-                    // Colapsar la altura de la línea completa, incluyendo el '\n'.
-                    // Esto también cubre líneas vacías (solo '\n').
+                    // 1) PRIMERO el LineHeightSpan (con UpdateLayout) para colapsar la altura.
                     if (lStart < rawEnd) {
                         editable.setSpan(
                             FoldCompactHeightSpan(),
                             lStart,
                             rawEnd,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                    }
+
+                    // 2) DESPUÉS el ReplacementSpan para ocultar el texto (sin incluir '\n').
+                    if (lStart < textEnd) {
+                        editable.setSpan(
+                            FoldHiddenLineSpan(),
+                            lStart,
+                            textEnd,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
                     }
@@ -349,11 +360,37 @@ class EditorFoldController(
     }
 
     private class FoldHiddenLineSpan : ReplacementSpan() {
-        override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int = 0
-        override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) = Unit
+        override fun getSize(
+            paint: Paint,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            fm: Paint.FontMetricsInt?
+        ): Int {
+            fm?.let {
+                it.ascent = 0
+                it.descent = 0
+                it.top = 0
+                it.bottom = 0
+                it.leading = 0
+            }
+            return 0
+        }
+
+        override fun draw(
+            canvas: Canvas,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            x: Float,
+            top: Int,
+            y: Int,
+            bottom: Int,
+            paint: Paint
+        ) = Unit
     }
 
-    private class FoldCompactHeightSpan : LineHeightSpan.WithDensity {
+    private class FoldCompactHeightSpan : LineHeightSpan.WithDensity, UpdateLayout {
         override fun chooseHeight(
             text: CharSequence?,
             start: Int,
