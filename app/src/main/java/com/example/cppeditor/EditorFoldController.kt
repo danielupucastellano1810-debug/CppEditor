@@ -50,6 +50,49 @@ class EditorFoldController(
     fun isCollapsed(lineNumber: Int): Boolean = collapsedFoldStarts.contains(lineNumber)
     fun isLineHidden(lineNumber: Int): Boolean = hiddenLines.contains(lineNumber)
 
+    /**
+     * Si el cursor está justo al final de la línea visible de un bloque plegado
+     * (la línea que muestra el pill "… } · N"), devuelve el offset donde debe
+     * insertarse el salto de línea para que la nueva línea quede FUERA del bloque
+     * plegado, es decir, después de la línea que contiene la llave de cierre '}'.
+     * Devuelve -1 si no aplica.
+     */
+    fun getOffsetAfterCollapsedFoldIfAtStartLineEnd(cursor: Int, content: String): Int {
+        if (collapsedFoldStarts.isEmpty() || content.isEmpty()) return -1
+
+        val safeCursor = cursor.coerceIn(0, content.length)
+        val starts = computeLineStarts(content)
+        val cursorLine = lineForOffset(content, safeCursor)
+        val lineNumber = cursorLine + 1
+
+        if (!collapsedFoldStarts.contains(lineNumber)) return -1
+        if (isLineHidden(lineNumber)) return -1
+
+        val lineStart = starts.getOrElse(cursorLine) { 0 }
+        val rawLineEnd = starts.getOrElse(cursorLine + 1) { content.length }
+        val lineEndNoNl = if (rawLineEnd > lineStart && content[rawLineEnd - 1] == '\n') {
+            rawLineEnd - 1
+        } else {
+            rawLineEnd
+        }
+
+        if (safeCursor != lineEndNoNl) return -1
+
+        val endOffset = foldMap[lineNumber] ?: return -1
+        if (endOffset !in content.indices) return -1
+
+        val endLine = lineForOffset(content, endOffset)
+        val endLineStart = starts.getOrElse(endLine) { content.length }
+        val endLineRawEnd = starts.getOrElse(endLine + 1) { content.length }
+        val endLineNoNl = if (endLineRawEnd > endLineStart && content[endLineRawEnd - 1] == '\n') {
+            endLineRawEnd - 1
+        } else {
+            endLineRawEnd
+        }
+
+        return endLineNoNl
+    }
+
     fun computeFoldMap(content: String) {
         foldMap.clear()
         lineToBraceOffset.clear()
@@ -274,7 +317,6 @@ class EditorFoldController(
                         .coerceIn(lStart, content.length)
                     val textEnd = if (rawEnd > lStart && content[rawEnd - 1] == '\n') rawEnd - 1 else rawEnd
 
-                    // 1) PRIMERO el LineHeightSpan (con UpdateLayout) para colapsar la altura.
                     if (lStart < rawEnd) {
                         editable.setSpan(
                             FoldCompactHeightSpan(),
@@ -284,7 +326,6 @@ class EditorFoldController(
                         )
                     }
 
-                    // 2) DESPUÉS el ReplacementSpan para ocultar el texto (sin incluir '\n').
                     if (lStart < textEnd) {
                         editable.setSpan(
                             FoldHiddenLineSpan(),
