@@ -22,6 +22,9 @@ import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
 import android.widget.OverScroller
 import androidx.appcompat.widget.AppCompatEditText
 import com.example.cppeditor.editor.EditorAutocomplete
@@ -274,7 +277,49 @@ class EditorView @JvmOverloads constructor(
 
     fun getLanguageSupport(): LanguageSupport = currentLanguageSupport
 
+    /**
+     * Mueve el cursor al final de la línea de cierre '}' si el cursor está al final
+     * de la línea visible de un bloque plegado, para que el Enter cree la nueva línea
+     * fuera del bloque compacto.
+     */
+    private fun adjustSelectionForCollapsedFoldBeforeEnter() {
+        val editable = text ?: return
+        val cursor = selectionStart.coerceIn(0, editable.length)
+        val content = editable.toString()
+        val target = foldController.getOffsetAfterCollapsedFoldIfAtStartLineEnd(cursor, content)
+        if (target >= 0 && target != cursor) {
+            setSelectionSilently(target)
+        }
+    }
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val base = super.onCreateInputConnection(outAttrs) ?: return null
+        return object : InputConnectionWrapper(base, true) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                if (text != null && text.length == 1 && text[0] == '\n') {
+                    adjustSelectionForCollapsedFoldBeforeEnter()
+                }
+                return super.commitText(text, newCursorPosition)
+            }
+
+            override fun sendKeyEvent(event: KeyEvent?): Boolean {
+                if (event != null && event.action == KeyEvent.ACTION_DOWN &&
+                    (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
+                ) {
+                    adjustSelectionForCollapsedFoldBeforeEnter()
+                }
+                return super.sendKeyEvent(event)
+            }
+        }
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if ((keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) &&
+            event?.action == KeyEvent.ACTION_DOWN
+        ) {
+            adjustSelectionForCollapsedFoldBeforeEnter()
+        }
+
         if (keyCode == KeyEvent.KEYCODE_DEL && event?.action == KeyEvent.ACTION_DOWN) {
             val editable = text
             if (editable != null) {
