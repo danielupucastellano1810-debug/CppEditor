@@ -224,8 +224,8 @@ class EditorFoldController(
                 val endIdx = lineForOffset(content, endOffset).coerceIn(startIdx, layout.lineCount - 1)
                 if (endIdx <= startIdx) continue
 
-                val lineStartOffset = layout.getLineStart(startIdx)
-                val rawLineEndOffset = layout.getLineEnd(startIdx)
+                val lineStartOffset = layout.getLineStart(startIdx).coerceIn(0, content.length)
+                val rawLineEndOffset = layout.getLineEnd(startIdx).coerceIn(lineStartOffset, content.length)
                 val lineEndOffset = if (rawLineEndOffset > lineStartOffset && content[rawLineEndOffset - 1] == '\n') {
                     rawLineEndOffset - 1
                 } else {
@@ -255,21 +255,30 @@ class EditorFoldController(
                     )
                 }
 
+                // Líneas ocultas: el ReplacementSpan oculta el texto SIN incluir el '\n',
+                // pero el LineHeightSpan DEBE cubrir el '\n' para que la altura se colapse a 0.
                 for (ln in (startIdx + 1)..endIdx) {
-                    val lStart = layout.getLineStart(ln)
-                    val rawEnd = layout.getLineEnd(ln)
-                    val lEnd = if (rawEnd > lStart && content[rawEnd - 1] == '\n') rawEnd - 1 else rawEnd
-                    if (lStart < lEnd) {
+                    val lStart = layout.getLineStart(ln).coerceIn(0, content.length)
+                    val rawEnd = layout.getLineEnd(ln).coerceIn(lStart, content.length)
+                    val textEnd = if (rawEnd > lStart && content[rawEnd - 1] == '\n') rawEnd - 1 else rawEnd
+
+                    // Ocultar el texto visible de la línea (sin tocar el salto de línea)
+                    if (lStart < textEnd) {
                         editable.setSpan(
                             FoldHiddenLineSpan(),
                             lStart,
-                            lEnd,
+                            textEnd,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
+                    }
+
+                    // Colapsar la altura de la línea completa, incluyendo el '\n'.
+                    // Esto también cubre líneas vacías (solo '\n').
+                    if (lStart < rawEnd) {
                         editable.setSpan(
                             FoldCompactHeightSpan(),
                             lStart,
-                            lEnd,
+                            rawEnd,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
                     }
