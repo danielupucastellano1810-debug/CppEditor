@@ -20,6 +20,18 @@ object LanguageRegistry {
     }
 
     @Synchronized
+    fun unregister(id: String) {
+        val removed = byId.remove(id) ?: return
+        if (removed == fallback) return
+        removed.extensions.forEach { ext ->
+            val clean = ext.lowercase(Locale.ROOT).removePrefix(".")
+            if (byExtension[clean]?.id == id) {
+                byExtension.remove(clean)
+            }
+        }
+    }
+
+    @Synchronized
     fun forFileName(fileName: String): LanguageSupport {
         val dot = fileName.lastIndexOf('.')
         if (dot != -1 && dot < fileName.length - 1) {
