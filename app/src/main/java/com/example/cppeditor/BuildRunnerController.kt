@@ -9,6 +9,9 @@ import android.view.View
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.example.cppeditor.language.BackendAvailability
+import com.example.cppeditor.language.BuildDiagnostic
+import com.example.cppeditor.language.BuildResult
 import com.example.cppeditor.language.ExecutionBackend
 import com.example.cppeditor.language.LanguageRegistry
 import com.example.cppeditor.language.PlainTextLanguage
@@ -23,7 +26,8 @@ class BuildRunnerController(
     private val consoleScroll: ScrollView,
     private val btnCompile: View,
     private val onOpenConsoleDrawer: () -> Unit,
-    private var backend: ExecutionBackend = UnconfiguredBackend()
+    private var backend: ExecutionBackend = UnconfiguredBackend(),
+    private val onDiagnosticsReceived: (List<BuildDiagnostic>) -> Unit = {}
 ) {
     enum class BuildProfile(val label: String, val flags: String) {
         FAST("Rápido", "-O0 -Wall"),
@@ -93,6 +97,26 @@ class BuildRunnerController(
             return
         }
 
+        when (backend.availabilityFor(lang)) {
+            BackendAvailability.TOOLCHAIN_MISSING -> {
+                Toast.makeText(
+                    context,
+                    "${lang.displayName} está activo, pero falta el toolchain local en esta build",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+            BackendAvailability.UNSUPPORTED_LANGUAGE -> {
+                Toast.makeText(
+                    context,
+                    "El motor actual no soporta compilar ${lang.displayName}",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return
+            }
+            BackendAvailability.READY -> Unit
+        }
+
         if (activeTab?.modified == true) onBeforeCompileSave()
 
         val workDir = activeTab?.localFile?.parentFile?.absolutePath
@@ -113,6 +137,11 @@ class BuildRunnerController(
             onBusyChanged = { busy ->
                 isCompiling = busy
                 btnCompile.alpha = if (busy) 0.55f else 1f
+            },
+            onResult = { result: BuildResult ->
+                if (result.diagnostics.isNotEmpty()) {
+                    onDiagnosticsReceived(result.diagnostics)
+                }
             }
         )
     }
@@ -132,6 +161,7 @@ class BuildRunnerController(
                 line.startsWith("[CC]") -> 0xFF38BDF8.toInt()
                 line.startsWith("[LD]") || line.contains("vinculando", ignoreCase = true) -> 0xFFC084FC.toInt()
                 line.startsWith("[INFO]") -> 0xFF93C5FD.toInt()
+                line.startsWith("[WARN]") -> 0xFFF59E0B.toInt()
                 line.startsWith("[SUCCESS]") -> 0xFF22C55E.toInt()
                 line.contains("error:", ignoreCase = true) -> 0xFFEF4444.toInt()
                 else -> null
