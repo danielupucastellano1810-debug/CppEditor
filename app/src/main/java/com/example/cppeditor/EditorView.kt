@@ -303,10 +303,17 @@ class EditorView @JvmOverloads constructor(
     fun setReadOnly(readOnly: Boolean) {
         isReadOnly = readOnly
         showSoftInputOnFocus = !readOnly
-        isCursorVisible = true
+        isCursorVisible = !readOnly
+        isLongClickable = !readOnly
+        setTextIsSelectable(true)
         if (readOnly) {
+            clearFocus()
             autocomplete?.dismiss()
+        } else {
+            isFocusable = true
+            isFocusableInTouchMode = true
         }
+        invalidate()
     }
 
     fun isReadOnly(): Boolean = isReadOnly
@@ -1302,13 +1309,15 @@ class EditorView @JvmOverloads constructor(
 
         val activeLineTop = padTop + layout.getLineTop(cursorLine)
         val activeLineBottom = padTop + layout.getLineBottom(cursorLine)
-        canvas.drawRect(
-            gutterRight,
-            activeLineTop.toFloat(),
-            viewRight,
-            activeLineBottom.toFloat(),
-            activeLineFillPaint
-        )
+        if (!isReadOnly) {
+            canvas.drawRect(
+                gutterRight,
+                activeLineTop.toFloat(),
+                viewRight,
+                activeLineBottom.toFloat(),
+                activeLineFillPaint
+            )
+        }
 
         val cursorIndent = getLineIndentLevel(layout, contentText, cursorLine)
         val activeBlockLevel = cursorIndent - 1
@@ -1329,7 +1338,7 @@ class EditorView @JvmOverloads constructor(
             val baseX = padLeft.toFloat()
             for (level in 0 until indent) {
                 val x = baseX + (level * 4 * spaceWidth) + dpToPx(0.5f)
-                guidePaint.color = if (level == activeBlockLevel && line in blockStart..blockEnd) activeGuideColor else guideColor
+                guidePaint.color = if (!isReadOnly && level == activeBlockLevel && line in blockStart..blockEnd) activeGuideColor else guideColor
                 canvas.drawLine(x, lineTop, x, lineBottom, guidePaint)
             }
         }
@@ -1350,8 +1359,10 @@ class EditorView @JvmOverloads constructor(
         canvas.save()
         canvas.clipRect(gutterLeft, viewTop, gutterRight, viewBottom)
         canvas.drawColor(gutterBgColor)
-        canvas.drawRect(gutterLeft, activeLineTop.toFloat(), gutterRight, activeLineBottom.toFloat(), activeLineFillPaint)
-        canvas.drawRect(gutterLeft, activeLineTop.toFloat(), gutterLeft + dpToPx(3f), activeLineBottom.toFloat(), activeLineAccentPaint)
+        if (!isReadOnly) {
+            canvas.drawRect(gutterLeft, activeLineTop.toFloat(), gutterRight, activeLineBottom.toFloat(), activeLineFillPaint)
+            canvas.drawRect(gutterLeft, activeLineTop.toFloat(), gutterLeft + dpToPx(3f), activeLineBottom.toFloat(), activeLineAccentPaint)
+        }
         canvas.drawLine(gutterRight - dpToPx(0.5f), viewTop, gutterRight - dpToPx(0.5f), viewBottom, gutterBorderPaint)
 
         foldController.drawGutterFoldMarkers(
@@ -1363,7 +1374,7 @@ class EditorView @JvmOverloads constructor(
             scrollYPos = 0,
             markerCenterX = gutterLeft + foldTouchWidthPx * 0.5f,
             numberRight = gutterRight - gutterRightGapPx,
-            activeLine = cursorLine,
+            activeLine = if (isReadOnly) -1 else cursorLine,
             normalPaint = lineNumberPaint,
             activePaint = activeLineNumberPaint,
             markerPaint = foldMarkerPaint
