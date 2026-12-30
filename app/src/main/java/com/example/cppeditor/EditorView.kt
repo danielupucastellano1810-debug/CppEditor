@@ -27,6 +27,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.widget.OverScroller
 import androidx.appcompat.widget.AppCompatEditText
+import com.example.cppeditor.editor.BufferSearchEngine
 import com.example.cppeditor.editor.EditorAutocomplete
 import com.example.cppeditor.editor.EditorSyntaxController
 import com.example.cppeditor.language.FallbackSymbolSupport
@@ -277,11 +278,6 @@ class EditorView @JvmOverloads constructor(
 
     fun getLanguageSupport(): LanguageSupport = currentLanguageSupport
 
-    /**
-     * Mueve el cursor al final de la línea de cierre '}' si el cursor está al final
-     * de la línea visible de un bloque plegado, para que el Enter cree la nueva línea
-     * fuera del bloque compacto.
-     */
     private fun adjustSelectionForCollapsedFoldBeforeEnter() {
         val editable = text ?: return
         val cursor = selectionStart.coerceIn(0, editable.length)
@@ -725,6 +721,21 @@ class EditorView @JvmOverloads constructor(
         }
     }
 
+    fun replaceRangeAtomic(start: Int, end: Int, replacement: String): Int {
+        val current = text?.toString() ?: return 0
+        val s = start.coerceIn(0, current.length)
+        val e = end.coerceIn(s, current.length)
+        cancelPendingAutocompleteAndDismiss()
+        val updated = StringBuilder(current.length - (e - s) + replacement.length)
+            .append(current, 0, s)
+            .append(replacement)
+            .append(current, e, current.length)
+            .toString()
+        val newCursor = (s + replacement.length).coerceIn(0, updated.length)
+        applyAtomicEdit(updated, newCursor)
+        return newCursor
+    }
+
     fun insertIndentTab() {
         val editable = text ?: return
         val start = selectionStart.coerceIn(0, editable.length)
@@ -850,19 +861,33 @@ class EditorView @JvmOverloads constructor(
         return true
     }
 
-    fun replaceAllMatches(query: String, replacement: String): Int {
-        if (query.isEmpty()) return 0
+    fun replaceAllMatches(
+        query: String,
+        replacement: String,
+        caseSensitive: Boolean = false,
+        wholeWord: Boolean = false
+    ): Int {
         val current = text?.toString() ?: return 0
-        var count = 0
-        var idx = 0
-        val sb = StringBuilder(current.length)
-        while (idx < current.length) {
-            val found = current.indexOf(query, idx)
-            if (found == -1) { sb.append(current, idx, current.length); break }
-            sb.append(current, idx, found); sb.append(replacement); count++; idx = found + query.length
-        }
-        if (count > 0) applyAtomicEdit(sb.toString(), selectionStart.coerceIn(0, sb.length))
-        return count
+        val matches = BufferSearchEngine.findMatches(
+            text = current,
+            query = query,
+            caseSensitive = caseSensitive,
+            wholeWord = wholeWord
+        )
+        if (matches.isEmpty()) return 0
+
+        cancelPendingAutocompleteAndDismiss()
+        val result = BufferSearchEngine.replaceAll(
+            text = current,
+            matches = matches,
+            replacement = replacement
+        )
+        applyAtomicEditWithSelection(
+            newText = result.newText,
+            selStart = result.newSelectionStart,
+            selEnd = result.newSelectionEnd
+        )
+        return result.replacedCount
     }
 
     fun toggleCommentSelection() {
