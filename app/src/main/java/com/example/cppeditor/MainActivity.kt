@@ -44,6 +44,8 @@ import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.cppeditor.QuickBarAdapter.QuickAction
+import com.example.cppeditor.editor.BufferSearchEngine
+import com.example.cppeditor.editor.SearchMatch
 import com.example.cppeditor.language.DiagnosticSpan
 import com.example.cppeditor.language.LanguageRegistry
 import com.example.cppeditor.language.LanguageSupport
@@ -125,6 +127,12 @@ class MainActivity : AppCompatActivity() {
     private var isCompiling = false
     private var suppressTabSync = false
     private var pendingTermuxAction: (() -> Unit)? = null
+
+    private var searchBarView: View? = null
+    private var searchCaseSensitive = false
+    private var searchWholeWord = false
+    private var searchMatches: List<SearchMatch> = emptyList()
+    private var searchMatchIndex = -1
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var termuxPollRunnable: Runnable? = null
@@ -603,7 +611,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnSearchTop.setOnClickListener {
-            showSearchDialog()
+            toggleSearchBar()
         }
 
         btnSave.setOnClickListener {
@@ -687,10 +695,230 @@ class MainActivity : AppCompatActivity() {
                 when {
                     drawerLayout.isDrawerOpen(GravityCompat.END) -> drawerLayout.closeDrawer(GravityCompat.END)
                     drawerLayout.isDrawerOpen(GravityCompat.START) -> drawerLayout.closeDrawer(GravityCompat.START)
+                    searchBarView?.visibility == View.VISIBLE -> {
+                        searchBarView?.visibility = View.GONE
+                        editorView.dismissAutocomplete()
+                    }
                     else -> finish()
                 }
             }
         })
+    }
+
+    private fun toggleSearchBar() {
+        val existing = searchBarView
+        if (existing != null) {
+            val show = existing.visibility != View.VISIBLE
+            existing.visibility = if (show) View.VISIBLE else View.GONE
+            if (!show) {
+                editorView.dismissAutocomplete()
+            }
+            return
+        }
+
+        val parent = editorView.parent as? ViewGroup ?: return
+        val editorIndex = parent.indexOfChild(editorView)
+        if (editorIndex < 0) return
+
+        val density = resources.displayMetrics.density
+        val padH = (8 * density).toInt()
+        val padV = (6 * density).toInt()
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF181C22.toInt())
+            setPadding(padH, padV, padH, padV)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val rowFind = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val etFind = EditText(this).apply {
+            hint = "Buscar..."
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setSingleLine(true)
+        }
+
+        val tvCount = TextView(this).apply {
+            text = "0/0"
+            textSize = 12f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+            setPadding((6 * density).toInt(), 0, (6 * density).toInt(), 0)
+        }
+
+        val btnCase = Button(this).apply {
+            text = "Aa"
+            textSize = 11f
+            minWidth = 0
+            minimumWidth = 0
+            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+            alpha = 0.55f
+        }
+
+        val btnPrev = Button(this).apply {
+            text = "↑"
+            minWidth = 0
+            minimumWidth = 0
+            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+        }
+
+        val btnNext = Button(this).apply {
+            text = "↓"
+            minWidth = 0
+            minimumWidth = 0
+            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+        }
+
+        val btnClose = Button(this).apply {
+            text = "×"
+            minWidth = 0
+            minimumWidth = 0
+            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+        }
+
+        rowFind.addView(etFind)
+        rowFind.addView(tvCount)
+        rowFind.addView(btnCase)
+        rowFind.addView(btnPrev)
+        rowFind.addView(btnNext)
+        rowFind.addView(btnClose)
+
+        val rowReplace = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            topMargin = (4 * density).toInt()
+        }
+
+        val etReplace = EditText(this).apply {
+            hint = "Reemplazar con..."
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setSingleLine(true)
+        }
+
+        val btnReplaceOne = Button(this).apply {
+            text = "1"
+            minWidth = 0
+            minimumWidth = 0
+            setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
+        }
+
+        val btnReplaceAll = Button(this).apply {
+            text = "Todos"
+            minWidth = 0
+            minimumWidth = 0
+            setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
+        }
+
+        rowReplace.addView(etReplace)
+        rowReplace.addView(btnReplaceOne)
+        rowReplace.addView(btnReplaceAll)
+
+        bar.addView(rowFind)
+        bar.addView(rowReplace)
+
+        fun refreshMatches(selectCurrent: Boolean) {
+            val query = etFind.text?.toString().orEmpty()
+            val text = editorView.text?.toString().orEmpty()
+            searchMatches = BufferSearchEngine.findMatches(
+                text = text,
+                query = query,
+                caseSensitive = searchCaseSensitive,
+                wholeWord = searchWholeWord
+            )
+            searchMatchIndex = if (searchMatches.isEmpty()) {
+                -1
+            } else {
+                BufferSearchEngine.indexClosestToCursor(
+                    searchMatches,
+                    editorView.selectionStart.coerceAtLeast(0)
+                )
+            }
+            tvCount.text = if (searchMatches.isEmpty()) "0/0" else "${searchMatchIndex + 1}/${searchMatches.size}"
+            if (selectCurrent && searchMatchIndex in searchMatches.indices) {
+                val m = searchMatches[searchMatchIndex]
+                editorView.dismissAutocomplete()
+                editorView.selectRange(m.start, m.end)
+            }
+        }
+
+        etFind.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = refreshMatches(selectCurrent = true)
+        })
+
+        btnCase.setOnClickListener {
+            searchCaseSensitive = !searchCaseSensitive
+            btnCase.alpha = if (searchCaseSensitive) 1f else 0.55f
+            refreshMatches(selectCurrent = true)
+        }
+
+        btnPrev.setOnClickListener {
+            if (searchMatches.isEmpty()) refreshMatches(selectCurrent = false)
+            if (searchMatches.isNotEmpty()) {
+                searchMatchIndex = BufferSearchEngine.previousIndex(searchMatchIndex, searchMatches.size)
+                tvCount.text = "${searchMatchIndex + 1}/${searchMatches.size}"
+                val m = searchMatches[searchMatchIndex]
+                editorView.dismissAutocomplete()
+                editorView.selectRange(m.start, m.end)
+            }
+        }
+
+        btnNext.setOnClickListener {
+            if (searchMatches.isEmpty()) refreshMatches(selectCurrent = false)
+            if (searchMatches.isNotEmpty()) {
+                searchMatchIndex = BufferSearchEngine.nextIndex(searchMatchIndex, searchMatches.size)
+                tvCount.text = "${searchMatchIndex + 1}/${searchMatches.size}"
+                val m = searchMatches[searchMatchIndex]
+                editorView.dismissAutocomplete()
+                editorView.selectRange(m.start, m.end)
+            }
+        }
+
+        btnReplaceOne.setOnClickListener {
+            val query = etFind.text?.toString().orEmpty()
+            if (query.isEmpty()) return@setOnClickListener
+            if (searchMatches.isEmpty()) refreshMatches(selectCurrent = false)
+            val currentMatch = searchMatches.getOrNull(searchMatchIndex) ?: return@setOnClickListener
+            val replacement = etReplace.text?.toString().orEmpty()
+            editorView.replaceRangeAtomic(currentMatch.start, currentMatch.end, replacement)
+            refreshMatches(selectCurrent = true)
+        }
+
+        btnReplaceAll.setOnClickListener {
+            val query = etFind.text?.toString().orEmpty()
+            if (query.isEmpty()) return@setOnClickListener
+            val replacement = etReplace.text?.toString().orEmpty()
+            val count = editorView.replaceAllMatches(
+                query = query,
+                replacement = replacement,
+                caseSensitive = searchCaseSensitive,
+                wholeWord = searchWholeWord
+            )
+            Toast.makeText(this, "Reemplazos: $count", Toast.LENGTH_SHORT).show()
+            refreshMatches(selectCurrent = false)
+        }
+
+        btnClose.setOnClickListener {
+            bar.visibility = View.GONE
+            editorView.dismissAutocomplete()
+        }
+
+        parent.addView(bar, editorIndex)
+        searchBarView = bar
+        etFind.requestFocus()
     }
 
     private fun ensureTermuxPermission(onGranted: () -> Unit) {
@@ -1399,25 +1627,6 @@ class MainActivity : AppCompatActivity() {
                 addExplorerNode(child, depth = depth + 1, isRoot = false)
             }
         }
-    }
-
-    private fun showSearchDialog() {
-        val input = EditText(this).apply {
-            hint = "Buscar en archivo..."
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Buscar")
-            .setView(input)
-            .setPositiveButton("Siguiente") { _, _ ->
-                val query = input.text?.toString().orEmpty()
-                if (query.isNotEmpty() && editorView.findNext(query) == -1) {
-                    Toast.makeText(this, "Sin coincidencias", Toast.LENGTH_SHORT).show()
-                }
-            }
-            .setNegativeButton("Cerrar", null)
-            .show()
     }
 
     private fun showRenameSymbolDialog(initialName: String) {
