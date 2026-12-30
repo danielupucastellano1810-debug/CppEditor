@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.drawerlayout.widget.DrawerLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/drawerLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -68,6 +69,18 @@
                     android:visibility="invisible"
                     android:contentDescription="@null" />
             </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnReadOnly"
+                android:layout_width="34dp"
+                android:layout_height="32dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_btn_icon"
+                android:src="@drawable/ic_read_only"
+                android:scaleType="centerInside"
+                android:contentDescription="Modo lectura"
+                android:focusable="false"
+                app:tint="@color/text_secondary" />
 
             <ImageButton
                 android:id="@+id/btnSearchTop"
@@ -551,7 +564,7 @@
                     android:textSize="10.5sp" />
             </LinearLayout>
 
-            <!-- Pestaña única de la terminal (sin [bash] ni puntos decorativos) -->
+            <!-- Pestaña única de la terminal -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="34dp"
