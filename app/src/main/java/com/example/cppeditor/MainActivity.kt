@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -38,8 +40,10 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.AppCompatButton
 import androidx.core.content.ContextCompat
 import androidx.core.view.GravityCompat
+import androidx.core.widget.ImageViewCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -374,6 +378,11 @@ class MainActivity : AppCompatActivity() {
         return language.iconRes
     }
 
+    private fun resolveRenameIconRes(): Int {
+        val pencilId = resources.getIdentifier("ic_rename_pencil", "drawable", packageName)
+        return if (pencilId != 0) pencilId else R.drawable.ic_rename_var
+    }
+
     private fun applyPressFeedback(view: View) {
         view.isClickable = true
         if (view.foreground == null) {
@@ -397,6 +406,162 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             false
+        }
+    }
+
+    private fun showStyledDialog(
+        title: String,
+        iconRes: Int? = null,
+        message: String? = null,
+        contentView: View? = null,
+        positiveText: String = "Aceptar",
+        positiveIsPrimary: Boolean = true,
+        negativeText: String? = "Cancelar",
+        onPositive: (() -> Unit)? = null
+    ) {
+        val d = resources.displayMetrics.density
+        fun dp(v: Float) = (v * d).toInt()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_dialog_surface)
+            setPadding(dp(20f), dp(18f), dp(20f), dp(16f))
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val tvTitle = TextView(this).apply {
+            text = title
+            textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+        }
+        header.addView(tvTitle)
+
+        if (iconRes != null) {
+            val ivIcon = ImageView(this).apply {
+                setImageResource(iconRes)
+                ImageViewCompat.setImageTintList(
+                    this,
+                    ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                )
+                layoutParams = LinearLayout.LayoutParams(dp(18f), dp(18f)).apply {
+                    marginStart = dp(8f)
+                }
+            }
+            header.addView(ivIcon)
+        }
+        root.addView(header)
+
+        if (!message.isNullOrBlank()) {
+            val tvMsg = TextView(this).apply {
+                text = message
+                textSize = 13.5f
+                setLineSpacing(0f, 1.25f)
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10f) }
+            }
+            root.addView(tvMsg)
+        }
+
+        if (contentView != null) {
+            val container = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(12f) }
+            }
+            container.addView(contentView)
+            root.addView(container)
+        }
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(18f) }
+        }
+
+        val dialog = AlertDialog.Builder(this).setView(root).create()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+
+        if (negativeText != null) {
+            val btnNeg = AppCompatButton(this).apply {
+                text = negativeText
+                textSize = 13f
+                isAllCaps = false
+                background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_btn_settings)
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                setPadding(dp(16f), 0, dp(16f), 0)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40f)).apply {
+                    marginEnd = dp(10f)
+                }
+                applyPressFeedback(this)
+                setOnClickListener { dialog.dismiss() }
+            }
+            actions.addView(btnNeg)
+        }
+
+        val btnPos = AppCompatButton(this).apply {
+            text = positiveText
+            textSize = 13f
+            isAllCaps = false
+            setTypeface(typeface, Typeface.BOLD)
+            background = ContextCompat.getDrawable(
+                this@MainActivity,
+                if (positiveIsPrimary) R.drawable.bg_btn_primary else R.drawable.bg_btn_settings
+            )
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            setPadding(dp(18f), 0, dp(18f), 0)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40f))
+            applyPressFeedback(this)
+            setOnClickListener {
+                onPositive?.invoke()
+                dialog.dismiss()
+            }
+        }
+        actions.addView(btnPos)
+
+        root.addView(actions)
+        dialog.show()
+    }
+
+    private fun makeDialogInput(
+        text: String = "",
+        hint: String = "",
+        enabled: Boolean = true
+    ): EditText {
+        val d = resources.displayMetrics.density
+        fun dp(v: Float) = (v * d).toInt()
+        return EditText(this).apply {
+            setText(text)
+            this.hint = hint
+            isEnabled = enabled
+            isFocusable = enabled
+            isFocusableInTouchMode = enabled
+            setSingleLine(true)
+            textSize = 14f
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_dialog_input)
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            setTextColor(
+                ContextCompat.getColor(
+                    this@MainActivity,
+                    if (enabled) R.color.text_primary else R.color.text_secondary
+                )
+            )
+            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
     }
 
@@ -596,39 +761,20 @@ class MainActivity : AppCompatActivity() {
             btnFontPlus
         ).forEach(::applyPressFeedback)
 
-        btnLeftDrawer.setOnClickListener {
-            drawerLayout.openDrawer(GravityCompat.START)
-        }
-
+        btnLeftDrawer.setOnClickListener { drawerLayout.openDrawer(GravityCompat.START) }
         btnRightDrawer.setOnClickListener {
             refreshTermuxStatus()
             drawerLayout.openDrawer(GravityCompat.END)
         }
-
         tvConsoleTabTitle.setOnLongClickListener {
             toggleBuildProfile()
             true
         }
-
-        btnSearchTop.setOnClickListener {
-            toggleSearchBar()
-        }
-
-        btnSave.setOnClickListener {
-            saveActiveTab()
-        }
-
-        btnCompile.setOnClickListener {
-            compileActiveProject()
-        }
-
-        btnNewTabFile.setOnClickListener {
-            showCreateFileDialog(targetDocId = null)
-        }
-
-        btnOpen.setOnClickListener {
-            openFolderLauncher.launch(currentTreeUri)
-        }
+        btnSearchTop.setOnClickListener { toggleSearchBar() }
+        btnSave.setOnClickListener { saveActiveTab() }
+        btnCompile.setOnClickListener { compileActiveProject() }
+        btnNewTabFile.setOnClickListener { showCreateFileDialog(targetDocId = null) }
+        btnOpen.setOnClickListener { openFolderLauncher.launch(currentTreeUri) }
 
         btnNewFile.setOnClickListener {
             if (currentTreeUri == null && currentRootDir == null) {
@@ -664,14 +810,8 @@ class MainActivity : AppCompatActivity() {
             updateConsoleProfileTitle(SHARED_TERMUX_DIR)
         }
 
-        btnInstallTermux.setOnClickListener {
-            openTermuxInstallPage()
-        }
-
-        btnClearConsole.setOnClickListener {
-            tvConsoleOutput.text = ""
-        }
-
+        btnInstallTermux.setOnClickListener { openTermuxInstallPage() }
+        btnClearConsole.setOnClickListener { tvConsoleOutput.text = "" }
         btnCopyConsole.setOnClickListener {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("ConsoleOutput", tvConsoleOutput.text))
@@ -682,7 +822,6 @@ class MainActivity : AppCompatActivity() {
             editorView.adjustFontSize(-1f)
             tvFontSize.text = String.format(Locale.US, "%.1fsp", editorView.getFontSizeSp())
         }
-
         btnFontPlus.setOnClickListener {
             editorView.adjustFontSize(1f)
             tvFontSize.text = String.format(Locale.US, "%.1fsp", editorView.getFontSizeSp())
@@ -724,14 +863,14 @@ class MainActivity : AppCompatActivity() {
         val editorIndex = parent.indexOfChild(editorView)
         if (editorIndex < 0) return
 
-        val density = resources.displayMetrics.density
-        val padH = (8 * density).toInt()
-        val padV = (6 * density).toInt()
+        val d = resources.displayMetrics.density
+        fun dp(v: Float) = (v * d).toInt()
+        val secondaryTint = ColorStateList.valueOf(ContextCompat.getColor(this, R.color.text_secondary))
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF181C22.toInt())
-            setPadding(padH, padV, padH, padV)
+            setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -741,11 +880,29 @@ class MainActivity : AppCompatActivity() {
         val rowFind = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36f))
+        }
+
+        val findBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_search_input)
+            setPadding(dp(10f), 0, dp(8f), 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        }
+
+        val ivFindIcon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_search)
+            ImageViewCompat.setImageTintList(this, secondaryTint)
+            alpha = 0.85f
+            layoutParams = LinearLayout.LayoutParams(dp(16f), dp(16f)).apply { marginEnd = dp(8f) }
         }
 
         val etFind = EditText(this).apply {
             hint = "Buscar..."
             textSize = 13f
+            background = null
+            setPadding(0, 0, 0, 0)
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
             setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -754,43 +911,59 @@ class MainActivity : AppCompatActivity() {
 
         val tvCount = TextView(this).apply {
             text = "0/0"
-            textSize = 12f
+            textSize = 11.5f
+            typeface = Typeface.MONOSPACE
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
-            setPadding((6 * density).toInt(), 0, (6 * density).toInt(), 0)
+            setPadding(dp(6f), 0, 0, 0)
         }
 
-        val btnCase = Button(this).apply {
+        findBox.addView(ivFindIcon)
+        findBox.addView(etFind)
+        findBox.addView(tvCount)
+
+        fun makeActionButton(contentDesc: String): ImageButton = ImageButton(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginStart = dp(6f) }
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_btn_icon)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            ImageViewCompat.setImageTintList(this, secondaryTint)
+            this.contentDescription = contentDesc
+            applyPressFeedback(this)
+        }
+
+        val btnCase = AppCompatButton(this).apply {
             text = "Aa"
-            textSize = 11f
+            textSize = 11.5f
+            isAllCaps = false
             minWidth = 0
             minimumWidth = 0
-            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
-            alpha = 0.55f
+            setPadding(dp(9f), 0, dp(9f), 0)
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_btn_settings)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            alpha = 0.6f
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)).apply {
+                marginStart = dp(6f)
+            }
+            applyPressFeedback(this)
         }
 
-        val btnPrev = Button(this).apply {
-            text = "↑"
-            minWidth = 0
-            minimumWidth = 0
-            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+        val btnPrev = makeActionButton("Coincidencia anterior").apply {
+            setImageResource(R.drawable.ic_chevron_down)
+            rotation = 180f
         }
-
-        val btnNext = Button(this).apply {
-            text = "↓"
-            minWidth = 0
-            minimumWidth = 0
-            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+        val btnNext = makeActionButton("Siguiente coincidencia").apply {
+            setImageResource(R.drawable.ic_chevron_down)
         }
-
-        val btnClose = Button(this).apply {
+        val btnClose = TextView(this).apply {
             text = "×"
-            minWidth = 0
-            minimumWidth = 0
-            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_btn_icon)
+            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginStart = dp(6f) }
+            applyPressFeedback(this)
         }
 
-        rowFind.addView(etFind)
-        rowFind.addView(tvCount)
+        rowFind.addView(findBox)
         rowFind.addView(btnCase)
         rowFind.addView(btnPrev)
         rowFind.addView(btnNext)
@@ -799,36 +972,39 @@ class MainActivity : AppCompatActivity() {
         val rowReplace = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = (4 * density).toInt()
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36f)).apply {
+                topMargin = dp(6f)
             }
         }
 
         val etReplace = EditText(this).apply {
             hint = "Reemplazar con..."
             textSize = 13f
+            setBackgroundResource(R.drawable.bg_search_input)
+            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
             setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             setSingleLine(true)
         }
 
-        val btnReplaceOne = Button(this).apply {
-            text = "1"
+        fun makeReplaceButton(label: String): AppCompatButton = AppCompatButton(this).apply {
+            text = label
+            textSize = 11.5f
+            isAllCaps = false
             minWidth = 0
             minimumWidth = 0
-            setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
+            setPadding(dp(11f), 0, dp(11f), 0)
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_btn_settings)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)).apply {
+                marginStart = dp(6f)
+            }
+            applyPressFeedback(this)
         }
 
-        val btnReplaceAll = Button(this).apply {
-            text = "Todos"
-            minWidth = 0
-            minimumWidth = 0
-            setPadding((10 * density).toInt(), 0, (10 * density).toInt(), 0)
-        }
+        val btnReplaceOne = makeReplaceButton("Reemplazar")
+        val btnReplaceAll = makeReplaceButton("Todo")
 
         rowReplace.addView(etReplace)
         rowReplace.addView(btnReplaceOne)
@@ -872,7 +1048,7 @@ class MainActivity : AppCompatActivity() {
 
         btnCase.setOnClickListener {
             searchCaseSensitive = !searchCaseSensitive
-            btnCase.alpha = if (searchCaseSensitive) 1f else 0.55f
+            btnCase.alpha = if (searchCaseSensitive) 1f else 0.6f
             refreshMatches(scrollToCurrent = false)
         }
 
@@ -951,20 +1127,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTermuxPermissionSettingsDialog() {
-        AlertDialog.Builder(this)
-            .setTitle("Permiso de Termux requerido")
-            .setMessage(
-                "Activa el permiso de Termux en Ajustes de la app y asegúrate de tener " +
-                    "allow-external-apps = true en ~/.termux/termux.properties."
-            )
-            .setPositiveButton("Abrir ajustes") { _, _ ->
+        showStyledDialog(
+            title = "Permiso de Termux requerido",
+            iconRes = R.drawable.ic_terminal,
+            message = "Activa el permiso de Termux en Ajustes de la app y asegúrate de tener " +
+                "allow-external-apps = true en ~/.termux/termux.properties.",
+            positiveText = "Abrir ajustes",
+            negativeText = "Cancelar",
+            onPositive = {
                 val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                     data = Uri.fromParts("package", packageName, null)
                 }
                 startActivity(intent)
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        )
     }
 
     private fun openVirtualTab(title: String, content: String) {
@@ -1072,12 +1248,14 @@ class MainActivity : AppCompatActivity() {
         if (index !in openTabs.indices) return
         val tab = openTabs[index]
         if (tab.modified) {
-            AlertDialog.Builder(this)
-                .setTitle("Cambios sin guardar")
-                .setMessage("¿Cerrar ${tab.title} sin guardar?")
-                .setPositiveButton("Cerrar") { _, _ -> performCloseTab(index) }
-                .setNegativeButton("Cancelar", null)
-                .show()
+            showStyledDialog(
+                title = "Cambios sin guardar",
+                message = "¿Cerrar ${tab.title} sin guardar?",
+                positiveText = "Cerrar",
+                positiveIsPrimary = false,
+                negativeText = "Cancelar",
+                onPositive = { performCloseTab(index) }
+            )
         } else {
             performCloseTab(index)
         }
@@ -1131,9 +1309,7 @@ class MainActivity : AppCompatActivity() {
                     if (isActive) (37 * density).toInt() else (34 * density).toInt()
                 ).apply {
                     rightMargin = (4 * density).toInt()
-                    if (!isActive) {
-                        bottomMargin = (1 * density).toInt()
-                    }
+                    if (!isActive) bottomMargin = (1 * density).toInt()
                 }
             }
 
@@ -1243,9 +1419,7 @@ class MainActivity : AppCompatActivity() {
             activeFilePath = target.absolutePath
             tvModifiedIndicator.visibility = View.INVISIBLE
             refreshTabs()
-            if (currentRootDir != null) {
-                refreshExplorer()
-            }
+            if (currentRootDir != null) refreshExplorer()
             Toast.makeText(this, "Guardado: ${target.name}", Toast.LENGTH_SHORT).show()
         }.onFailure {
             Toast.makeText(this, "Error al guardar", Toast.LENGTH_SHORT).show()
@@ -1263,44 +1437,82 @@ class MainActivity : AppCompatActivity() {
             else -> arrayOf("Renombrar", "Borrar")
         }
 
-        AlertDialog.Builder(this)
-            .setTitle(entry.name)
-            .setItems(options) { _, which ->
-                when (options[which]) {
-                    "Nuevo archivo" -> showCreateFileDialog(targetDocId = entry.docId)
-                    "Nueva carpeta" -> showCreateFolderDialog(targetDocId = entry.docId)
-                    "Renombrar" -> showRenameEntryDialog(entry, parentDocId)
-                    "Borrar" -> confirmDeleteEntry(entry, isRoot, parentDocId)
+        val d = resources.displayMetrics.density
+        fun dp(v: Float) = (v * d).toInt()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_dialog_surface)
+            setPadding(dp(12f), dp(14f), dp(12f), dp(12f))
+        }
+
+        val tvTitle = TextView(this).apply {
+            text = entry.name
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            setPadding(dp(8f), 0, dp(8f), dp(10f))
+        }
+        root.addView(tvTitle)
+
+        val dialog = AlertDialog.Builder(this).setView(root).create()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+
+        for (option in options) {
+            val row = AppCompatButton(this).apply {
+                text = option
+                textSize = 13.5f
+                isAllCaps = false
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_btn_settings)
+                setTextColor(
+                    ContextCompat.getColor(
+                        this@MainActivity,
+                        if (option == "Borrar") R.color.text_primary else R.color.text_primary
+                    )
+                )
+                setPadding(dp(14f), 0, dp(14f), 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(42f)
+                ).apply { topMargin = dp(6f) }
+                applyPressFeedback(this)
+                setOnClickListener {
+                    dialog.dismiss()
+                    when (option) {
+                        "Nuevo archivo" -> showCreateFileDialog(targetDocId = entry.docId)
+                        "Nueva carpeta" -> showCreateFolderDialog(targetDocId = entry.docId)
+                        "Renombrar" -> showRenameEntryDialog(entry, parentDocId)
+                        "Borrar" -> confirmDeleteEntry(entry, isRoot, parentDocId)
+                    }
                 }
             }
-            .show()
+            root.addView(row)
+        }
+        dialog.show()
     }
 
     private fun initialTemplateForName(fileName: String): String {
         val lower = fileName.lowercase(Locale.ROOT)
         return when {
             lower.endsWith(".h") || lower.endsWith(".hpp") -> "#pragma once\n\n"
-            lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".cxx") -> {
-                "#include <iostream>\n\n"
-            }
+            lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".cxx") -> "#include <iostream>\n\n"
             lower.endsWith(".py") -> "#!/usr/bin/env python3\n\n"
             else -> ""
         }
     }
 
     private fun showCreateFileDialog(targetDocId: String?) {
-        val input = EditText(this).apply {
-            hint = "Ej: main.cpp, script.py o nota"
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Nuevo archivo")
-            .setView(input)
-            .setPositiveButton("Crear") { _, _ ->
+        val input = makeDialogInput(hint = "Ej: main.cpp, script.py o nota")
+        showStyledDialog(
+            title = "Nuevo archivo",
+            iconRes = R.drawable.ic_new_file,
+            contentView = input,
+            positiveText = "Crear",
+            negativeText = "Cancelar",
+            onPositive = {
                 val fileName = input.text?.toString()?.trim().orEmpty()
-                if (fileName.isEmpty()) return@setPositiveButton
-
+                if (fileName.isEmpty()) return@showStyledDialog
                 val initial = initialTemplateForName(fileName)
 
                 val treeUri = currentTreeUri
@@ -1308,7 +1520,7 @@ class MainActivity : AppCompatActivity() {
                     val parentDocId = targetDocId
                         ?: treeExplorer.rootDocumentId()
                         ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-                        ?: return@setPositiveButton
+                        ?: return@showStyledDialog
                     val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
                     val createdUri = runCatching {
                         DocumentsContract.createDocument(
@@ -1332,40 +1544,37 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         Toast.makeText(this, "No se pudo crear el archivo", Toast.LENGTH_SHORT).show()
                     }
-                    return@setPositiveButton
+                    return@showStyledDialog
                 }
 
                 val dir = (currentRootDir ?: File(filesDir, "workspace")).apply { mkdirs() }
                 val file = File(dir, fileName)
-                if (!file.exists()) {
-                    file.writeText(initial)
-                }
+                if (!file.exists()) file.writeText(initial)
                 openLocalFileTab(file)
                 refreshExplorer()
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        )
+        input.requestFocus()
     }
 
     private fun showCreateFolderDialog(targetDocId: String?) {
-        val input = EditText(this).apply {
-            hint = "src"
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Nueva carpeta")
-            .setView(input)
-            .setPositiveButton("Crear") { _, _ ->
+        val input = makeDialogInput(hint = "src")
+        showStyledDialog(
+            title = "Nueva carpeta",
+            iconRes = R.drawable.ic_new_folder,
+            contentView = input,
+            positiveText = "Crear",
+            negativeText = "Cancelar",
+            onPositive = {
                 val name = input.text?.toString()?.trim().orEmpty()
-                if (name.isEmpty()) return@setPositiveButton
+                if (name.isEmpty()) return@showStyledDialog
 
                 val treeUri = currentTreeUri
                 if (treeUri != null) {
                     val parentDocId = targetDocId
                         ?: treeExplorer.rootDocumentId()
                         ?: runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-                        ?: return@setPositiveButton
+                        ?: return@showStyledDialog
                     val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
                     val createdDirUri = runCatching {
                         DocumentsContract.createDocument(
@@ -1381,7 +1590,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         Toast.makeText(this, "No se pudo crear la carpeta", Toast.LENGTH_SHORT).show()
                     }
-                    return@setPositiveButton
+                    return@showStyledDialog
                 }
 
                 val root = (currentRootDir ?: File(filesDir, "workspace")).apply { mkdirs() }
@@ -1390,25 +1599,25 @@ class MainActivity : AppCompatActivity() {
                 expandedDirs.add(newDir.absolutePath)
                 refreshExplorer()
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        )
+        input.requestFocus()
     }
 
     private fun showRenameEntryDialog(
         entry: TreeExplorerController.Entry,
         parentDocId: String?
     ) {
-        val input = EditText(this).apply {
-            setText(entry.name)
-            setSelection(entry.name.length)
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Renombrar")
-            .setView(input)
-            .setPositiveButton("Renombrar") { _, _ ->
+        val input = makeDialogInput(text = entry.name, hint = "Nuevo nombre...")
+        input.setSelection(entry.name.length)
+        showStyledDialog(
+            title = "Renombrar",
+            iconRes = resolveRenameIconRes(),
+            contentView = input,
+            positiveText = "Renombrar",
+            negativeText = "Cancelar",
+            onPositive = {
                 val newName = input.text?.toString()?.trim().orEmpty()
-                if (newName.isEmpty() || newName == entry.name) return@setPositiveButton
+                if (newName.isEmpty() || newName == entry.name) return@showStyledDialog
 
                 val renamedUri = runCatching {
                     DocumentsContract.renameDocument(contentResolver, entry.uri, newName)
@@ -1440,8 +1649,8 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "No se pudo renombrar", Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        )
+        input.requestFocus()
     }
 
     private fun confirmDeleteEntry(
@@ -1451,10 +1660,13 @@ class MainActivity : AppCompatActivity() {
     ) {
         if (isRoot) return
         val kind = if (entry.isDirectory) "la carpeta" else "el archivo"
-        AlertDialog.Builder(this)
-            .setTitle("Borrar")
-            .setMessage("¿Borrar $kind \"${entry.name}\"?")
-            .setPositiveButton("Borrar") { _, _ ->
+        showStyledDialog(
+            title = "Borrar",
+            message = "¿Borrar $kind \"${entry.name}\"?",
+            positiveText = "Borrar",
+            positiveIsPrimary = false,
+            negativeText = "Cancelar",
+            onPositive = {
                 val deleted = runCatching {
                     DocumentsContract.deleteDocument(contentResolver, entry.uri)
                 }.getOrDefault(false)
@@ -1467,8 +1679,7 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "No se pudo borrar", Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        )
     }
 
     private fun refreshExplorer() {
@@ -1517,15 +1728,8 @@ class MainActivity : AppCompatActivity() {
         val rowHeightPx = (34 * density).toInt()
 
         val rowFrame = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                rowHeightPx
-            )
-            if (isSelected) {
-                setBackgroundResource(R.drawable.bg_explorer_item_selected)
-            } else {
-                setBackgroundResource(0)
-            }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowHeightPx)
+            setBackgroundResource(if (isSelected) R.drawable.bg_explorer_item_selected else 0)
         }
 
         val guideColor = ContextCompat.getColor(this, R.color.tree_guide)
@@ -1534,10 +1738,7 @@ class MainActivity : AppCompatActivity() {
             val guideX = ((baseStartDp + i * stepDp + chevronSizeDp / 2) * density).toInt()
             val guideLine = View(this).apply {
                 setBackgroundColor(guideColor)
-                layoutParams = FrameLayout.LayoutParams(
-                    guideWidthPx,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                ).apply {
+                layoutParams = FrameLayout.LayoutParams(guideWidthPx, ViewGroup.LayoutParams.MATCH_PARENT).apply {
                     marginStart = guideX
                 }
             }
@@ -1547,32 +1748,19 @@ class MainActivity : AppCompatActivity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(
-                ((baseStartDp + depth * stepDp) * density).toInt(),
-                0,
-                (10 * density).toInt(),
-                0
-            )
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
+            setPadding(((baseStartDp + depth * stepDp) * density).toInt(), 0, (10 * density).toInt(), 0)
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
         val chevron = ImageView(this).apply {
             if (isDir) {
-                setImageResource(
-                    if (isExpanded) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right
-                )
+                setImageResource(if (isExpanded) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right)
                 visibility = View.VISIBLE
             } else {
                 visibility = View.INVISIBLE
             }
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            layoutParams = LinearLayout.LayoutParams(
-                (chevronSizeDp * density).toInt(),
-                (chevronSizeDp * density).toInt()
-            )
+            layoutParams = LinearLayout.LayoutParams((chevronSizeDp * density).toInt(), (chevronSizeDp * density).toInt())
         }
 
         val icon = ImageView(this).apply {
@@ -1586,10 +1774,7 @@ class MainActivity : AppCompatActivity() {
             )
             val sizeDp = if (isDir) 17 else 15
             scaleType = ImageView.ScaleType.FIT_CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                (sizeDp * density).toInt(),
-                (sizeDp * density).toInt()
-            ).apply {
+            layoutParams = LinearLayout.LayoutParams((sizeDp * density).toInt(), (sizeDp * density).toInt()).apply {
                 marginStart = (3 * density).toInt()
             }
         }
@@ -1600,10 +1785,7 @@ class MainActivity : AppCompatActivity() {
             maxLines = 1
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
-            setTypeface(
-                typeface,
-                if (isRoot || isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
-            )
+            setTypeface(typeface, if (isRoot || isSelected) Typeface.BOLD else Typeface.NORMAL)
             setTextColor(
                 ContextCompat.getColor(
                     this@MainActivity,
@@ -1641,22 +1823,50 @@ class MainActivity : AppCompatActivity() {
             val children = file.listFiles()
                 ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase(Locale.getDefault()) }))
                 ?: emptyList()
-            children.forEach { child ->
-                addExplorerNode(child, depth = depth + 1, isRoot = false)
-            }
+            children.forEach { child -> addExplorerNode(child, depth = depth + 1, isRoot = false) }
         }
     }
 
     private fun showRenameSymbolDialog(initialName: String) {
-        val input = EditText(this).apply {
-            setText(initialName)
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+        val d = resources.displayMetrics.density
+        fun dp(v: Float) = (v * d).toInt()
+
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        val lblCurrent = TextView(this).apply {
+            text = "Nombre actual: ${initialName.ifEmpty { "-" }}"
+            textSize = 12.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6f)
+            }
         }
-        AlertDialog.Builder(this)
-            .setTitle("Renombrar símbolo")
-            .setView(input)
-            .setPositiveButton("Renombrar") { _, _ ->
-                val newName = input.text?.toString()?.trim().orEmpty()
+        val etCurrent = makeDialogInput(text = initialName, enabled = false).apply { alpha = 0.85f }
+
+        val lblNew = TextView(this).apply {
+            text = "Nuevo nombre:"
+            textSize = 12.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(14f)
+                bottomMargin = dp(6f)
+            }
+        }
+        val etNew = makeDialogInput(hint = "Nuevo nombre...", enabled = true)
+
+        box.addView(lblCurrent)
+        box.addView(etCurrent)
+        box.addView(lblNew)
+        box.addView(etNew)
+
+        showStyledDialog(
+            title = "Renombrar símbolo",
+            iconRes = resolveRenameIconRes(),
+            contentView = box,
+            positiveText = "Renombrar",
+            negativeText = "Cancelar",
+            onPositive = {
+                val newName = etNew.text?.toString()?.trim().orEmpty()
                 if (initialName.isNotEmpty() && newName.isNotEmpty() && initialName != newName) {
                     val count = editorView.renameSymbol(initialName, newName)
                     if (count >= 0) {
@@ -1664,8 +1874,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        )
+        etNew.requestFocus()
     }
 
     private fun runLocalDiagnostics() {
@@ -1754,9 +1964,7 @@ class MainActivity : AppCompatActivity() {
         if (isCompiling || termuxBridge.isBusy()) return
 
         val activeTab = openTabs.getOrNull(activeTabIndex)
-        if (activeTab?.modified == true) {
-            saveActiveTab()
-        }
+        if (activeTab?.modified == true) saveActiveTab()
 
         val privateBase = File(filesDir, "workspace")
 
@@ -1771,12 +1979,7 @@ class MainActivity : AppCompatActivity() {
 
         val candidatePath = candidateDir?.absolutePath
         val useFallbackSharedDir = candidatePath == null || isPrivateAppDirectory(candidatePath)
-
-        val termuxWorkDir: String = if (useFallbackSharedDir || candidatePath == null) {
-            SHARED_TERMUX_DIR
-        } else {
-            candidatePath
-        }
+        val termuxWorkDir: String = if (useFallbackSharedDir || candidatePath == null) SHARED_TERMUX_DIR else candidatePath
 
         val fileName = activeTab?.title ?: activeTab?.localFile?.name ?: "main.cpp"
         val safeFile = fileName.replace("'", "'\\''")
@@ -1797,8 +2000,7 @@ class MainActivity : AppCompatActivity() {
         val projectObjDir = "$TERMUX_OBJ_CACHE_DIR/$projectHash"
         val listFile = "$projectObjDir/srcs.list"
 
-        val ansiSetup =
-            "C_CC='\\033[1;36m'; C_LD='\\033[1;35m'; C_ERR='\\033[1;31m'; C_RST='\\033[0m'; "
+        val ansiSetup = "C_CC='\\033[1;36m'; C_LD='\\033[1;35m'; C_ERR='\\033[1;31m'; C_RST='\\033[0m'; "
 
         val singleFileFastCmd =
             ansiSetup +
@@ -1856,10 +2058,7 @@ class MainActivity : AppCompatActivity() {
         val cmd = if (useFallbackSharedDir) {
             val targetFile = activeTab?.localFile ?: File(privateBase, fileName)
             val codeContent = activeTab?.content ?: runCatching { targetFile.readText() }.getOrDefault("")
-            val b64Code = Base64.encodeToString(
-                codeContent.toByteArray(Charsets.UTF_8),
-                Base64.NO_WRAP
-            )
+            val b64Code = Base64.encodeToString(codeContent.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
             "mkdir -p '$termuxWorkDir' && " +
                 "mkdir -p \"\$(dirname '$safeFile')\" && " +
                 "printf '%s' '$b64Code' | base64 -d > '$safeFile' && " +
@@ -1896,11 +2095,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshTermuxStatus() {
         val installed = isTermuxInstalled()
-        tvTermuxStatus.text = if (installed) {
-            "Termux detectado y listo"
-        } else {
-            "Termux no instalado"
-        }
+        tvTermuxStatus.text = if (installed) "Termux detectado y listo" else "Termux no instalado"
         val dotColor = if (installed) 0xFF22C55E.toInt() else 0xFFEF4444.toInt()
         (viewTermuxDot.background?.mutate() as? GradientDrawable)?.setColor(dotColor)
     }
