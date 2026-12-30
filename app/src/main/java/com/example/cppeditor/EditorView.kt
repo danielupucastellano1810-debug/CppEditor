@@ -53,6 +53,7 @@ class EditorView @JvmOverloads constructor(
 
     private var currentLanguageSupport: LanguageSupport = PlainTextLanguage
     private var suppressWatcher = false
+    private var isReadOnly = false
     private var lastKnownTextLength = 0
     private var lastInsertedChar: Char? = null
     private var currentTextSizeSp = 11f
@@ -190,6 +191,7 @@ class EditorView @JvmOverloads constructor(
         isHorizontalScrollBarEnabled = true
         setHorizontallyScrolling(true)
         isLongClickable = true
+        showSoftInputOnFocus = true
 
         inputType = InputType.TYPE_CLASS_TEXT or
             InputType.TYPE_TEXT_FLAG_MULTI_LINE or
@@ -203,7 +205,7 @@ class EditorView @JvmOverloads constructor(
 
         addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
-                if (suppressWatcher || !editorInitialized || isDisposed) return
+                if (suppressWatcher || isReadOnly || !editorInitialized || isDisposed) return
                 isTyping = true
                 val len = s?.length ?: 0
                 lastKnownTextLength = len
@@ -211,12 +213,12 @@ class EditorView @JvmOverloads constructor(
             }
 
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                if (suppressWatcher || !editorInitialized || isDisposed) return
+                if (suppressWatcher || isReadOnly || !editorInitialized || isDisposed) return
                 lastInsertedChar = if (count == 1 && s != null && start in 0 until s.length) s[start] else null
             }
 
             override fun afterTextChanged(s: Editable?) {
-                if (suppressWatcher || !editorInitialized || isDisposed || s == null) return
+                if (suppressWatcher || isReadOnly || !editorInitialized || isDisposed || s == null) return
 
                 val currentLen = s.length
                 val isDeletion = currentLen < lastKnownTextLength
@@ -258,15 +260,21 @@ class EditorView @JvmOverloads constructor(
         setCustomSelectionActionModeCallback(object : ActionMode.Callback {
             override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
                 menu?.clear()
-                menu?.add(0, ACTION_RENAME, 0, "Renombrar variable")
+                if (!isReadOnly) {
+                    menu?.add(0, ACTION_RENAME, 0, "Renombrar variable")
+                }
                 menu?.add(0, ACTION_COPY, 1, "Copiar")
-                menu?.add(0, ACTION_PASTE, 2, "Pegar")
+                if (!isReadOnly) {
+                    menu?.add(0, ACTION_PASTE, 2, "Pegar")
+                }
                 return true
             }
+
             override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean = true
+
             override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = when (item?.itemId) {
                 ACTION_RENAME -> {
-                    onRequestRenameSymbol?.invoke(getSelectedOrIdentifierAtCursor() ?: "")
+                    if (!isReadOnly) onRequestRenameSymbol?.invoke(getSelectedOrIdentifierAtCursor() ?: "")
                     mode?.finish()
                     true
                 }
@@ -276,12 +284,13 @@ class EditorView @JvmOverloads constructor(
                     true
                 }
                 ACTION_PASTE -> {
-                    pasteFromClipboard()
+                    if (!isReadOnly) pasteFromClipboard()
                     mode?.finish()
                     true
                 }
                 else -> false
             }
+
             override fun onDestroyActionMode(mode: ActionMode?) {}
         })
 
@@ -290,6 +299,17 @@ class EditorView @JvmOverloads constructor(
         isSaveEnabled = false
         editorInitialized = true
     }
+
+    fun setReadOnly(readOnly: Boolean) {
+        isReadOnly = readOnly
+        showSoftInputOnFocus = !readOnly
+        isCursorVisible = true
+        if (readOnly) {
+            autocomplete?.dismiss()
+        }
+    }
+
+    fun isReadOnly(): Boolean = isReadOnly
 
     fun setSearchHighlights(matches: List<SearchMatch>, activeIndex: Int) {
         searchHighlights = matches
@@ -334,13 +354,43 @@ class EditorView @JvmOverloads constructor(
         val base = super.onCreateInputConnection(outAttrs) ?: return null
         return object : InputConnectionWrapper(base, true) {
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                if (isReadOnly) return false
                 if (text != null && text.length == 1 && text[0] == '\n') {
                     adjustSelectionForCollapsedFoldBeforeEnter()
                 }
                 return super.commitText(text, newCursorPosition)
             }
 
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                if (isReadOnly) return false
+                return super.setComposingText(text, newCursorPosition)
+            }
+
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                if (isReadOnly) return false
+                return super.deleteSurroundingText(beforeLength, afterLength)
+            }
+
+            override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+                if (isReadOnly) return false
+                return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+            }
+
+            override fun performContextMenuAction(id: Int): Boolean {
+                if (isReadOnly && (id == android.R.id.paste || id == android.R.id.cut)) {
+                    return false
+                }
+                return super.performContextMenuAction(id)
+            }
+
             override fun sendKeyEvent(event: KeyEvent?): Boolean {
+                if (isReadOnly && event != null && event.action == KeyEvent.ACTION_DOWN) {
+                    val isNavKey = event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+                        event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                        event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                        event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                    if (!isNavKey) return false
+                }
                 if (event != null && event.action == KeyEvent.ACTION_DOWN &&
                     (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
                 ) {
@@ -352,6 +402,15 @@ class EditorView @JvmOverloads constructor(
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (isReadOnly) {
+            val isNavKey = keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+                keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+            if (!isNavKey) return true
+            return super.onKeyDown(keyCode, event)
+        }
+
         if ((keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) &&
             event?.action == KeyEvent.ACTION_DOWN
         ) {
@@ -686,12 +745,14 @@ class EditorView @JvmOverloads constructor(
     fun canRedo(): Boolean = historyManager.canRedo()
 
     fun undo() {
+        if (isReadOnly) return
         val currentText = text?.toString() ?: ""
         val prev = historyManager.undo(currentText, selectionStart.coerceIn(0, currentText.length)) ?: return
         restoreHistoryState(prev)
     }
 
     fun redo() {
+        if (isReadOnly) return
         val currentText = text?.toString() ?: ""
         val next = historyManager.redo(currentText, selectionStart.coerceIn(0, currentText.length)) ?: return
         restoreHistoryState(next)
@@ -719,6 +780,7 @@ class EditorView @JvmOverloads constructor(
     }
 
     private fun applyAtomicEdit(newText: String, newSelection: Int) {
+        if (isReadOnly) return
         val currentText = text?.toString() ?: ""
         if (currentText == newText) return
         historyManager.recordAtomicEdit(currentText, selectionStart.coerceIn(0, currentText.length), newText, newSelection)
@@ -741,6 +803,7 @@ class EditorView @JvmOverloads constructor(
     }
 
     private fun applyAtomicEditWithSelection(newText: String, selStart: Int, selEnd: Int) {
+        if (isReadOnly) return
         val currentText = text?.toString() ?: ""
         if (currentText == newText) return
         historyManager.recordAtomicEdit(currentText, selectionStart.coerceIn(0, currentText.length), newText, selStart)
@@ -764,6 +827,7 @@ class EditorView @JvmOverloads constructor(
     }
 
     fun replaceRangeAtomic(start: Int, end: Int, replacement: String): Int {
+        if (isReadOnly) return selectionStart.coerceAtLeast(0)
         val current = text?.toString() ?: return 0
         val s = start.coerceIn(0, current.length)
         val e = end.coerceIn(s, current.length)
@@ -779,6 +843,7 @@ class EditorView @JvmOverloads constructor(
     }
 
     fun insertIndentTab() {
+        if (isReadOnly) return
         val editable = text ?: return
         val start = selectionStart.coerceIn(0, editable.length)
         val lineStart = editable.lastIndexOf('\n', start - 1) + 1
@@ -788,6 +853,7 @@ class EditorView @JvmOverloads constructor(
     }
 
     fun outdentCurrentLine() {
+        if (isReadOnly) return
         val editable = text ?: return
         val start = selectionStart.coerceIn(0, editable.length)
         val lineStart = editable.lastIndexOf('\n', start - 1) + 1
@@ -808,11 +874,13 @@ class EditorView @JvmOverloads constructor(
     }
 
     fun insertSnippet(snippetId: String) {
+        if (isReadOnly) return
         val cursor = selectionStart.coerceIn(0, text?.length ?: 0)
         insertSnippetInRange(snippetId, cursor, cursor)
     }
 
     fun insertSnippetInRange(snippetId: String, start: Int, end: Int) {
+        if (isReadOnly) return
         val current = text?.toString() ?: return
         val s = start.coerceIn(0, current.length)
         val e = end.coerceIn(s, current.length)
@@ -824,12 +892,14 @@ class EditorView @JvmOverloads constructor(
     }
 
     fun duplicateCurrentLine() {
+        if (isReadOnly) return
         val current = text?.toString() ?: return
         val (updated, cursor) = EditorEditActions.duplicateLine(current, selectionStart) ?: return
         applyAtomicEdit(updated, cursor)
     }
 
     fun moveCurrentLine(direction: Int) {
+        if (isReadOnly) return
         val current = text?.toString() ?: return
         val (updated, cursor) = EditorEditActions.moveLine(current, selectionStart, direction) ?: return
         applyAtomicEdit(updated, cursor)
@@ -891,7 +961,7 @@ class EditorView @JvmOverloads constructor(
     }
 
     fun replaceCurrentMatch(query: String, replacement: String): Boolean {
-        if (query.isEmpty()) return false
+        if (isReadOnly || query.isEmpty()) return false
         val current = text?.toString() ?: return false
         val start = selectionStart.coerceIn(0, current.length)
         val end = selectionEnd.coerceIn(start, current.length)
@@ -909,6 +979,7 @@ class EditorView @JvmOverloads constructor(
         caseSensitive: Boolean = false,
         wholeWord: Boolean = false
     ): Int {
+        if (isReadOnly) return 0
         val current = text?.toString() ?: return 0
         val matches = BufferSearchEngine.findMatches(
             text = current,
@@ -933,6 +1004,7 @@ class EditorView @JvmOverloads constructor(
     }
 
     fun toggleCommentSelection() {
+        if (isReadOnly) return
         val current = text?.toString() ?: return
         val (updated, s, e) = EditorEditActions.toggleComment(current, selectionStart, selectionEnd)
         applyAtomicEditWithSelection(updated, s, e)
@@ -956,6 +1028,7 @@ class EditorView @JvmOverloads constructor(
         text?.toString()?.let { symbolProvider().listOutline(it) } ?: emptyList()
 
     fun renameSymbol(oldName: String, newName: String): Int {
+        if (isReadOnly) return 0
         val content = text?.toString() ?: return 0
         val res = symbolProvider().renameSymbol(content, oldName, newName)
         if (res.replacements < 0) return -1
@@ -970,6 +1043,7 @@ class EditorView @JvmOverloads constructor(
     }
 
     fun insertAutocomplete(suggestion: String, start: Int, end: Int) {
+        if (isReadOnly) return
         val current = text?.toString() ?: return
         val s = start.coerceIn(0, current.length)
         val e = end.coerceIn(s, current.length)
@@ -978,6 +1052,7 @@ class EditorView @JvmOverloads constructor(
     }
 
     fun insertHeaderAutocomplete(header: String, start: Int, end: Int) {
+        if (isReadOnly) return
         val current = text?.toString() ?: return
         val s = start.coerceIn(0, current.length)
         val e = end.coerceIn(s, current.length)
@@ -1027,6 +1102,7 @@ class EditorView @JvmOverloads constructor(
     }
 
     private fun pasteFromClipboard() {
+        if (isReadOnly) return
         val clip = clipboard.primaryClip ?: return
         if (clip.itemCount == 0) return
         val pasteText = clip.getItemAt(0).coerceToText(context)?.toString() ?: return
@@ -1056,9 +1132,9 @@ class EditorView @JvmOverloads constructor(
     fun clearDiagnostics() { diagnosticLineColors.clear(); invalidate() }
 
     private fun scheduleAutocomplete() {
-        if (isDisposed) return
+        if (isDisposed || isReadOnly) return
         autocompleteRunnable?.let { autocompleteHandler.removeCallbacks(it) }
-        val r = Runnable { if (!isDisposed) autocomplete?.scheduleUpdate() }
+        val r = Runnable { if (!isDisposed && !isReadOnly) autocomplete?.scheduleUpdate() }
         autocompleteRunnable = r
         autocompleteHandler.postDelayed(r, 100L)
     }
