@@ -44,7 +44,7 @@ class TabSessionManager(
         var content: String,
         var modified: Boolean = false,
         var cursorPos: Int = 0,
-        val language: LanguageSupport = LanguageRegistry.forFileName(title)
+        var language: LanguageSupport = LanguageRegistry.forFileName(title)
     )
 
     val tabs = ArrayList<OpenTab>()
@@ -93,7 +93,7 @@ class TabSessionManager(
         tabs.clear()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
-            val title = obj.optString("title", "main.cpp")
+            val title = obj.optString("title", "untitled.txt")
             tabs.add(
                 OpenTab(
                     key = obj.optString("key", "virtual:$title"),
@@ -102,7 +102,8 @@ class TabSessionManager(
                     localFile = obj.optString("localFile", "").takeIf { it.isNotBlank() }?.let(::File),
                     content = obj.optString("content", ""),
                     modified = obj.optBoolean("modified", false),
-                    cursorPos = obj.optInt("cursorPos", 0)
+                    cursorPos = obj.optInt("cursorPos", 0),
+                    language = LanguageRegistry.forFileName(title)
                 )
             )
         }
@@ -112,6 +113,30 @@ class TabSessionManager(
         activeIndex = -1
         switchTo(targetIndex)
         return true
+    }
+
+    fun refreshLanguagesFromRegistry() {
+        var activeChanged = false
+        for (i in tabs.indices) {
+            val tab = tabs[i]
+            val resolved = LanguageRegistry.forFileName(tab.title)
+            if (tab.language.id != resolved.id) {
+                tab.language = resolved
+                if (i == activeIndex) activeChanged = true
+            }
+        }
+
+        val currentActive = activeTab
+        if (currentActive != null) {
+            if (activeChanged) {
+                editorView.setLanguageSupport(currentActive.language)
+            }
+            ivActiveFileIcon.setImageResource(resolveLanguageIcon(currentActive.title, currentActive.language))
+        }
+
+        refreshTabsUi()
+        onRefreshDiagnostics()
+        onUpdateStatusBar()
     }
 
     fun openVirtualTab(title: String, content: String) {
@@ -154,6 +179,7 @@ class TabSessionManager(
         syncActiveTabState()
         activeIndex = index
         val tab = tabs[index]
+        tab.language = LanguageRegistry.forFileName(tab.title)
 
         onClearSearch()
 
@@ -191,7 +217,7 @@ class TabSessionManager(
         tabs.removeAt(index)
         if (tabs.isEmpty()) {
             activeIndex = -1
-            openVirtualTab("main.cpp", "")
+            openVirtualTab("untitled.txt", "")
             return
         }
         val nextIndex = index.coerceIn(0, tabs.lastIndex)
@@ -209,7 +235,7 @@ class TabSessionManager(
         for (idx in indices) tabs.removeAt(idx)
         if (tabs.isEmpty()) {
             activeIndex = -1
-            openVirtualTab("main.cpp", "")
+            openVirtualTab("untitled.txt", "")
             return
         }
         val nextIndex = activeIndex.coerceIn(0, tabs.lastIndex)
@@ -234,7 +260,7 @@ class TabSessionManager(
             ivActiveFileIcon.setImageResource(resolveLanguageIcon(newName, newLang))
         }
         refreshTabsUi()
-        onTabRenamed(tabs[activeIndex].uri)
+        onTabRenamed(tabs.getOrNull(activeIndex)?.uri)
     }
 
     fun markActiveModified() {
