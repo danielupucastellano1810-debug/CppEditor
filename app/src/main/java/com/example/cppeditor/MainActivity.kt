@@ -456,8 +456,15 @@ class MainActivity : AppCompatActivity() {
             btnInstallTermux, btnClearConsole, btnCopyConsole, btnFontMinus, btnFontPlus
         ).forEach(::applyPressFeedback)
 
+        val quickBarDivider = (quickBar.parent as? ViewGroup)?.let { parent ->
+            val idx = parent.indexOfChild(quickBar)
+            if (idx > 0) parent.getChildAt(idx - 1) else null
+        }
+
         fun syncReadOnlyUi() {
             editorView.setReadOnly(readOnlyEnabled)
+            quickBar.visibility = if (readOnlyEnabled) View.GONE else View.VISIBLE
+            quickBarDivider?.visibility = if (readOnlyEnabled) View.GONE else View.VISIBLE
             btnReadOnly.alpha = if (readOnlyEnabled) 1f else 0.7f
             btnReadOnly.setBackgroundResource(
                 if (readOnlyEnabled) R.drawable.bg_btn_primary else R.drawable.bg_btn_icon
