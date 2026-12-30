@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
@@ -126,11 +127,11 @@ class EditorView @JvmOverloads constructor(
     }
     private val diagnosticBgPaint = Paint().apply { style = Paint.Style.FILL }
 
-    private val searchMatchPaint = Paint().apply {
+    private val searchMatchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#383B82F6")
         style = Paint.Style.FILL
     }
-    private val activeSearchMatchFillPaint = Paint().apply {
+    private val activeSearchMatchFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#55F59E0B")
         style = Paint.Style.FILL
     }
@@ -139,6 +140,7 @@ class EditorView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = dpToPx(1.35f)
     }
+    private val searchHighlightRect = RectF()
 
     private var searchHighlights: List<SearchMatch> = emptyList()
     private var activeSearchHighlightIndex: Int = -1
@@ -1133,11 +1135,23 @@ class EditorView @JvmOverloads constructor(
         layout: android.text.Layout,
         firstVisible: Int,
         lastVisible: Int,
-        padTop: Int
+        padTop: Int,
+        padLeft: Int,
+        gutterRight: Float,
+        viewRight: Float
     ) {
         if (searchHighlights.isEmpty()) return
         val contentLen = text?.length ?: return
 
+        canvas.save()
+        canvas.clipRect(
+            gutterRight,
+            (padTop + layout.getLineTop(firstVisible)).toFloat(),
+            viewRight,
+            (padTop + layout.getLineBottom(lastVisible)).toFloat()
+        )
+
+        val radius = dpToPx(2.5f)
         searchHighlights.forEachIndexed { idx, match ->
             val start = match.start.coerceIn(0, contentLen)
             val end = match.end.coerceIn(start, contentLen)
@@ -1158,22 +1172,22 @@ class EditorView @JvmOverloads constructor(
                 val segEnd = end.coerceAtMost(lineEnd)
                 if (segEnd <= segStart) continue
 
-                val left = layout.getPrimaryHorizontal(segStart)
-                val right = if (segEnd == lineEnd) {
-                    layout.getLineRight(line).coerceAtLeast(left + spaceWidth * 0.5f)
-                } else {
-                    layout.getPrimaryHorizontal(segEnd).coerceAtLeast(left + spaceWidth * 0.5f)
-                }
+                val left = padLeft + layout.getPrimaryHorizontal(segStart)
+                val right = (padLeft + layout.getPrimaryHorizontal(segEnd))
+                    .coerceAtLeast(left + spaceWidth * 0.5f)
 
                 val top = (padTop + layout.getLineTop(line)).toFloat()
                 val bottom = (padTop + layout.getLineBottom(line)).toFloat()
 
-                canvas.drawRect(left, top, right, bottom, fillPaint)
+                searchHighlightRect.set(left, top, right, bottom)
+                canvas.drawRoundRect(searchHighlightRect, radius, radius, fillPaint)
                 if (isActive) {
-                    canvas.drawRect(left, top, right, bottom, activeSearchMatchBorderPaint)
+                    canvas.drawRoundRect(searchHighlightRect, radius, radius, activeSearchMatchBorderPaint)
                 }
             }
         }
+
+        canvas.restore()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -1244,7 +1258,16 @@ class EditorView @JvmOverloads constructor(
             }
         }
 
-        drawSearchHighlights(canvas, layout, firstVisible, lastVisible, padTop)
+        drawSearchHighlights(
+            canvas = canvas,
+            layout = layout,
+            firstVisible = firstVisible,
+            lastVisible = lastVisible,
+            padTop = padTop,
+            padLeft = padLeft,
+            gutterRight = gutterRight,
+            viewRight = viewRight
+        )
 
         super.onDraw(canvas)
 
