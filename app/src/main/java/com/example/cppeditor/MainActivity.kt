@@ -40,6 +40,7 @@ import com.example.cppeditor.QuickBarAdapter.QuickAction
 import com.example.cppeditor.language.DiagnosticSpan
 import com.example.cppeditor.language.LanguageRegistry
 import com.example.cppeditor.language.LanguageSupport
+import com.example.cppeditor.language.PluginsDialog
 import java.io.File
 import java.util.Locale
 
@@ -288,6 +289,18 @@ class MainActivity : AppCompatActivity() {
         outState.putString(STATE_CONSOLE_TEXT, findViewById<TextView>(R.id.tvConsoleOutput).text?.toString().orEmpty())
     }
 
+    private fun reloadLanguagesAfterPluginChange() {
+        val activeTitle = tvActiveFile.text?.toString().orEmpty()
+        val resolvedActive = LanguageRegistry.forFileName(activeTitle)
+        tabManager.activeTab?.language = resolvedActive
+        ivActiveFileIcon.setImageResource(resolveLanguageIconRes(activeTitle, resolvedActive))
+        editorView.setLanguageSupport(resolvedActive)
+
+        refreshExplorer()
+        refreshEditorHighlightingAndDiagnostics()
+        updateStatusBar()
+    }
+
     private fun refreshEditorHighlightingAndDiagnostics() {
         runLocalDiagnostics()
         editorView.post {
@@ -532,6 +545,12 @@ class MainActivity : AppCompatActivity() {
                 treeExplorer.invalidate(docId = null, reloadIfExpanded = true)
                 Toast.makeText(this, "Explorador actualizado", Toast.LENGTH_SHORT).show()
             }
+        }
+        btnExplorerSettings.setOnLongClickListener {
+            PluginsDialog.show(this) {
+                reloadLanguagesAfterPluginChange()
+            }
+            true
         }
         btnCloseFolder.setOnClickListener {
             currentTreeUri = null
