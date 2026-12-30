@@ -4,12 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
-import android.provider.Settings
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -48,7 +46,6 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
 
     private companion object {
-        private const val TERMUX_RUN_COMMAND_PERMISSION = "com.termux.permission.RUN_COMMAND"
         private const val STATE_TABS_JSON = "state_tabs_json"
         private const val STATE_ACTIVE_TAB_INDEX = "state_active_tab_index"
         private const val STATE_TREE_URI = "state_tree_uri"
@@ -90,20 +87,7 @@ class MainActivity : AppCompatActivity() {
     private var currentCol = 1
     private var lastDiagnosticsErrors = 0
     private var lastDiagnosticsWarnings = 0
-    private var pendingTermuxAction: (() -> Unit)? = null
     private var readOnlyEnabled = false
-
-    private val requestTermuxPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            val action = pendingTermuxAction
-            pendingTermuxAction = null
-            if (granted) {
-                action?.invoke()
-            } else {
-                buildRunner.appendConsole("error: Permiso $TERMUX_RUN_COMMAND_PERMISSION no concedido.\n")
-                showTermuxPermissionSettingsDialog()
-            }
-        }
 
     private val openFolderLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -125,9 +109,7 @@ class MainActivity : AppCompatActivity() {
                 btnNewFile.alpha = 1f
                 btnNewFolder.alpha = 1f
                 treeExplorer.setRootTree(uri, tabManager.activeTab?.uri)
-                buildRunner.updateConsoleTitle(
-                    workDir = buildRunner.resolveSharedDirFromTreeUri(uri)?.absolutePath
-                )
+                buildRunner.updateConsoleTitle(currentTreeUri = uri)
             }
         }
 
@@ -153,8 +135,6 @@ class MainActivity : AppCompatActivity() {
         btnCompile = findViewById(R.id.btnCompile)
         btnNewTabFile = findViewById(R.id.btnNewTabFile)
 
-        val tvTermuxStatus = findViewById<TextView>(R.id.tvTermuxStatus)
-        val viewTermuxDot = findViewById<View>(R.id.viewTermuxDot)
         val tvConsoleTabTitle = findViewById<TextView>(R.id.tvConsoleTabTitle)
         val tvConsoleOutput = findViewById<TextView>(R.id.tvConsoleOutput)
         val consoleScroll = findViewById<ScrollView>(R.id.consoleScroll)
@@ -174,15 +154,11 @@ class MainActivity : AppCompatActivity() {
 
         buildRunner = BuildRunnerController(
             context = this,
-            packageName = packageName,
             filesDir = filesDir,
             tvConsoleTabTitle = tvConsoleTabTitle,
             tvConsoleOutput = tvConsoleOutput,
             consoleScroll = consoleScroll,
-            tvTermuxStatus = tvTermuxStatus,
-            viewTermuxDot = viewTermuxDot,
             btnCompile = btnCompile,
-            ensureTermuxPermission = ::ensureTermuxPermission,
             onOpenConsoleDrawer = { drawerLayout.openDrawer(GravityCompat.END) }
         )
 
@@ -264,7 +240,7 @@ class MainActivity : AppCompatActivity() {
             activeIndexKey = STATE_ACTIVE_TAB_INDEX
         )
         if (!restored) {
-            val initialCode = "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code Black\" << std::endl;\n    return 0;\n}\n"
+            val initialCode = "#include <iostream>\n\nint main() {\n    std::cout << \"Hello Brace Code\" << std::endl;\n    return 0;\n}\n"
             tabManager.openVirtualTab("main.cpp", initialCode)
         }
 
@@ -275,8 +251,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         refreshEditorHighlightingAndDiagnostics()
-        buildRunner.refreshTermuxStatus()
-        buildRunner.startPolling()
         updateStatusBar()
     }
 
@@ -443,7 +417,6 @@ class MainActivity : AppCompatActivity() {
         val btnSearchTop = findViewById<ImageButton>(R.id.btnSearchTop)
         val btnSave = findViewById<Button>(R.id.btnSave)
         val btnOpen = findViewById<Button>(R.id.btnOpen)
-        val btnInstallTermux = findViewById<Button>(R.id.btnInstallTermux)
         val btnClearConsole = findViewById<Button>(R.id.btnClearConsole)
         val btnCopyConsole = findViewById<Button>(R.id.btnCopyConsole)
         val btnFontMinus = findViewById<Button>(R.id.btnFontMinus)
@@ -452,7 +425,7 @@ class MainActivity : AppCompatActivity() {
         listOf<View>(
             btnLeftDrawer, btnRightDrawer, btnReadOnly, btnSearchTop, btnSave, btnCompile, btnNewTabFile,
             btnOpen, btnNewFile, btnNewFolder, btnExplorerSettings, btnCloseFolder,
-            btnInstallTermux, btnClearConsole, btnCopyConsole, btnFontMinus, btnFontPlus
+            btnClearConsole, btnCopyConsole, btnFontMinus, btnFontPlus
         ).forEach(::applyPressFeedback)
 
         val quickBarDivider = (quickBar.parent as? ViewGroup)?.let { parent ->
@@ -491,10 +464,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnLeftDrawer.setOnClickListener { drawerLayout.openDrawer(GravityCompat.START) }
-        btnRightDrawer.setOnClickListener {
-            buildRunner.refreshTermuxStatus()
-            drawerLayout.openDrawer(GravityCompat.END)
-        }
+        btnRightDrawer.setOnClickListener { drawerLayout.openDrawer(GravityCompat.END) }
         tvConsoleTabTitle.setOnLongClickListener {
             buildRunner.toggleProfile(currentTreeUri, currentRootDir)
             true
@@ -546,10 +516,7 @@ class MainActivity : AppCompatActivity() {
             saveRootDirPref(null)
             treeExplorer.setRootTree(null)
             refreshExplorer()
-            buildRunner.updateConsoleTitle(workDir = BuildRunnerController.SHARED_TERMUX_DIR)
-        }
-        btnInstallTermux.setOnClickListener {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/termux/termux-app/releases")))
+            buildRunner.updateConsoleTitle()
         }
         btnClearConsole.setOnClickListener { tvConsoleOutput.text = "" }
         btnCopyConsole.setOnClickListener {
@@ -578,35 +545,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
-    }
-
-    private fun ensureTermuxPermission(onGranted: () -> Unit) {
-        val granted = ContextCompat.checkSelfPermission(this, TERMUX_RUN_COMMAND_PERMISSION) ==
-            PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            onGranted()
-            return
-        }
-        pendingTermuxAction = onGranted
-        requestTermuxPermissionLauncher.launch(TERMUX_RUN_COMMAND_PERMISSION)
-    }
-
-    private fun showTermuxPermissionSettingsDialog() {
-        dialogs.showStyledDialog(
-            title = "Permiso de Termux requerido",
-            iconRes = R.drawable.ic_terminal,
-            message = "Activa el permiso de Termux en Ajustes de la app y asegúrate de tener " +
-                "allow-external-apps = true en ~/.termux/termux.properties.",
-            positiveText = "Abrir ajustes",
-            negativeText = "Cancelar",
-            onPositive = {
-                startActivity(
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                        data = Uri.fromParts("package", packageName, null)
-                    }
-                )
-            }
-        )
     }
 
     private fun showRenameSymbolDialog(initialName: String) {
