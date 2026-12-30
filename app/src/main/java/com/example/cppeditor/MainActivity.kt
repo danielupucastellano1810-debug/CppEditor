@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
@@ -31,6 +32,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.GravityCompat
+import androidx.core.widget.ImageViewCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -87,6 +89,7 @@ class MainActivity : AppCompatActivity() {
     private var lastDiagnosticsErrors = 0
     private var lastDiagnosticsWarnings = 0
     private var pendingTermuxAction: (() -> Unit)? = null
+    private var readOnlyEnabled = false
 
     private val requestTermuxPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -379,13 +382,20 @@ class MainActivity : AppCompatActivity() {
                 "PAREN" -> insertPairOrSnippet("paren", "(", ")")
                 "BRACKET" -> insertPairOrSnippet("bracket", "[", "]")
                 "QUOTE" -> insertPairOrSnippet("quote", "\"", "\"")
-                "RENAME" -> showRenameSymbolDialog(editorView.getSelectedOrIdentifierAtCursor().orEmpty())
+                "RENAME" -> {
+                    if (readOnlyEnabled) {
+                        Toast.makeText(this, "Desactiva el modo lectura para renombrar", Toast.LENGTH_SHORT).show()
+                    } else {
+                        showRenameSymbolDialog(editorView.getSelectedOrIdentifierAtCursor().orEmpty())
+                    }
+                }
             }
             refreshEditorHighlightingAndDiagnostics()
         }
     }
 
     private fun insertPairOrSnippet(snippetId: String, open: String, close: String) {
+        if (readOnlyEnabled) return
         val editable = editorView.text ?: return
         val start = editorView.selectionStart.coerceIn(0, editable.length)
         val end = editorView.selectionEnd.coerceIn(start, editable.length)
@@ -430,6 +440,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupButtons(tvConsoleTabTitle: TextView, tvConsoleOutput: TextView) {
         val btnLeftDrawer = findViewById<ImageButton>(R.id.btnLeftDrawer)
         val btnRightDrawer = findViewById<ImageButton>(R.id.btnRightDrawer)
+        val btnReadOnly = findViewById<ImageButton>(R.id.btnReadOnly)
         val btnSearchTop = findViewById<ImageButton>(R.id.btnSearchTop)
         val btnSave = findViewById<Button>(R.id.btnSave)
         val btnOpen = findViewById<Button>(R.id.btnOpen)
@@ -440,10 +451,38 @@ class MainActivity : AppCompatActivity() {
         val btnFontPlus = findViewById<Button>(R.id.btnFontPlus)
 
         listOf<View>(
-            btnLeftDrawer, btnRightDrawer, btnSearchTop, btnSave, btnCompile, btnNewTabFile,
+            btnLeftDrawer, btnRightDrawer, btnReadOnly, btnSearchTop, btnSave, btnCompile, btnNewTabFile,
             btnOpen, btnNewFile, btnNewFolder, btnExplorerSettings, btnCloseFolder,
             btnInstallTermux, btnClearConsole, btnCopyConsole, btnFontMinus, btnFontPlus
         ).forEach(::applyPressFeedback)
+
+        fun syncReadOnlyUi() {
+            editorView.setReadOnly(readOnlyEnabled)
+            btnReadOnly.alpha = if (readOnlyEnabled) 1f else 0.7f
+            btnReadOnly.setBackgroundResource(
+                if (readOnlyEnabled) R.drawable.bg_btn_primary else R.drawable.bg_btn_icon
+            )
+            ImageViewCompat.setImageTintList(
+                btnReadOnly,
+                ColorStateList.valueOf(
+                    ContextCompat.getColor(
+                        this,
+                        if (readOnlyEnabled) R.color.text_primary else R.color.text_secondary
+                    )
+                )
+            )
+        }
+        syncReadOnlyUi()
+
+        btnReadOnly.setOnClickListener {
+            readOnlyEnabled = !readOnlyEnabled
+            syncReadOnlyUi()
+            Toast.makeText(
+                this,
+                if (readOnlyEnabled) "Modo lectura activado" else "Modo edición activado",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
 
         btnLeftDrawer.setOnClickListener { drawerLayout.openDrawer(GravityCompat.START) }
         btnRightDrawer.setOnClickListener {
