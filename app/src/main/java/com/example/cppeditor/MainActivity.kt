@@ -698,6 +698,7 @@ class MainActivity : AppCompatActivity() {
                     searchBarView?.visibility == View.VISIBLE -> {
                         searchBarView?.visibility = View.GONE
                         editorView.dismissAutocomplete()
+                        editorView.clearSearchHighlights()
                     }
                     else -> finish()
                 }
@@ -712,6 +713,9 @@ class MainActivity : AppCompatActivity() {
             existing.visibility = if (show) View.VISIBLE else View.GONE
             if (!show) {
                 editorView.dismissAutocomplete()
+                editorView.clearSearchHighlights()
+            } else {
+                editorView.setSearchHighlights(searchMatches, searchMatchIndex)
             }
             return
         }
@@ -833,7 +837,7 @@ class MainActivity : AppCompatActivity() {
         bar.addView(rowFind)
         bar.addView(rowReplace)
 
-        fun refreshMatches(selectCurrent: Boolean) {
+        fun refreshMatches(scrollToCurrent: Boolean) {
             val query = etFind.text?.toString().orEmpty()
             val text = editorView.text?.toString().orEmpty()
             searchMatches = BufferSearchEngine.findMatches(
@@ -851,55 +855,59 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             tvCount.text = if (searchMatches.isEmpty()) "0/0" else "${searchMatchIndex + 1}/${searchMatches.size}"
-            if (selectCurrent && searchMatchIndex in searchMatches.indices) {
+            editorView.setSearchHighlights(searchMatches, searchMatchIndex)
+
+            if (scrollToCurrent && searchMatchIndex in searchMatches.indices) {
                 val m = searchMatches[searchMatchIndex]
                 editorView.dismissAutocomplete()
-                editorView.selectRange(m.start, m.end)
+                editorView.scrollToOffsetPreview(m.start)
             }
         }
 
         etFind.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) = refreshMatches(selectCurrent = true)
+            override fun afterTextChanged(s: Editable?) = refreshMatches(scrollToCurrent = false)
         })
 
         btnCase.setOnClickListener {
             searchCaseSensitive = !searchCaseSensitive
             btnCase.alpha = if (searchCaseSensitive) 1f else 0.55f
-            refreshMatches(selectCurrent = true)
+            refreshMatches(scrollToCurrent = false)
         }
 
         btnPrev.setOnClickListener {
-            if (searchMatches.isEmpty()) refreshMatches(selectCurrent = false)
+            if (searchMatches.isEmpty()) refreshMatches(scrollToCurrent = false)
             if (searchMatches.isNotEmpty()) {
                 searchMatchIndex = BufferSearchEngine.previousIndex(searchMatchIndex, searchMatches.size)
                 tvCount.text = "${searchMatchIndex + 1}/${searchMatches.size}"
                 val m = searchMatches[searchMatchIndex]
+                editorView.setSearchHighlights(searchMatches, searchMatchIndex)
                 editorView.dismissAutocomplete()
-                editorView.selectRange(m.start, m.end)
+                editorView.scrollToOffsetPreview(m.start)
             }
         }
 
         btnNext.setOnClickListener {
-            if (searchMatches.isEmpty()) refreshMatches(selectCurrent = false)
+            if (searchMatches.isEmpty()) refreshMatches(scrollToCurrent = false)
             if (searchMatches.isNotEmpty()) {
                 searchMatchIndex = BufferSearchEngine.nextIndex(searchMatchIndex, searchMatches.size)
                 tvCount.text = "${searchMatchIndex + 1}/${searchMatches.size}"
                 val m = searchMatches[searchMatchIndex]
+                editorView.setSearchHighlights(searchMatches, searchMatchIndex)
                 editorView.dismissAutocomplete()
-                editorView.selectRange(m.start, m.end)
+                editorView.scrollToOffsetPreview(m.start)
             }
         }
 
         btnReplaceOne.setOnClickListener {
             val query = etFind.text?.toString().orEmpty()
             if (query.isEmpty()) return@setOnClickListener
-            if (searchMatches.isEmpty()) refreshMatches(selectCurrent = false)
+            if (searchMatches.isEmpty()) refreshMatches(scrollToCurrent = false)
             val currentMatch = searchMatches.getOrNull(searchMatchIndex) ?: return@setOnClickListener
             val replacement = etReplace.text?.toString().orEmpty()
             editorView.replaceRangeAtomic(currentMatch.start, currentMatch.end, replacement)
-            refreshMatches(selectCurrent = true)
+            refreshMatches(scrollToCurrent = false)
         }
 
         btnReplaceAll.setOnClickListener {
@@ -913,12 +921,13 @@ class MainActivity : AppCompatActivity() {
                 wholeWord = searchWholeWord
             )
             Toast.makeText(this, "Reemplazos: $count", Toast.LENGTH_SHORT).show()
-            refreshMatches(selectCurrent = false)
+            refreshMatches(scrollToCurrent = false)
         }
 
         btnClose.setOnClickListener {
             bar.visibility = View.GONE
             editorView.dismissAutocomplete()
+            editorView.clearSearchHighlights()
         }
 
         parent.addView(bar, editorIndex)
@@ -1029,6 +1038,10 @@ class MainActivity : AppCompatActivity() {
         }
         activeTabIndex = index
         val tab = openTabs[index]
+
+        editorView.clearSearchHighlights()
+        searchMatches = emptyList()
+        searchMatchIndex = -1
 
         suppressTabSync = true
         try {
