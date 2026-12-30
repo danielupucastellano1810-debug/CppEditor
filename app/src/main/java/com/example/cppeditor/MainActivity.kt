@@ -40,6 +40,7 @@ import com.example.cppeditor.QuickBarAdapter.QuickAction
 import com.example.cppeditor.language.DiagnosticSpan
 import com.example.cppeditor.language.LanguageRegistry
 import com.example.cppeditor.language.LanguageSupport
+import com.example.cppeditor.language.PlainTextLanguage
 import com.example.cppeditor.language.PluginsDialog
 import java.io.File
 import java.util.Locale
@@ -290,15 +291,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun reloadLanguagesAfterPluginChange() {
-        val activeTitle = tvActiveFile.text?.toString().orEmpty()
-        val resolvedActive = LanguageRegistry.forFileName(activeTitle)
-        tabManager.activeTab?.language = resolvedActive
-        ivActiveFileIcon.setImageResource(resolveLanguageIconRes(activeTitle, resolvedActive))
-        editorView.setLanguageSupport(resolvedActive)
-
+        tabManager.refreshLanguagesFromRegistry()
         refreshExplorer()
-        refreshEditorHighlightingAndDiagnostics()
-        updateStatusBar()
     }
 
     private fun refreshEditorHighlightingAndDiagnostics() {
@@ -315,19 +309,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resolveLanguageIconRes(fileName: String, language: LanguageSupport): Int {
-        val lower = fileName.lowercase(Locale.ROOT)
-        val candidate = when {
-            lower.endsWith(".py") || lower.endsWith(".pyw") -> "ic_lang_python"
-            lower.endsWith(".c") -> "ic_lang_c"
-            lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".cxx") ||
-                lower.endsWith(".hpp") || lower.endsWith(".hxx") || lower.endsWith(".hh") -> "ic_lang_cpp"
-            else -> null
+        val resolved = LanguageRegistry.forFileName(fileName)
+        if (resolved.id == PlainTextLanguage.id || language.id == PlainTextLanguage.id) {
+            return R.drawable.ic_file
         }
-        if (candidate != null) {
-            val resId = resources.getIdentifier(candidate, "drawable", packageName)
-            if (resId != 0) return resId
-        }
-        return language.iconRes
+        return if (resolved.iconRes != 0) resolved.iconRes else R.drawable.ic_file
     }
 
     private fun applyPressFeedback(view: View) {
