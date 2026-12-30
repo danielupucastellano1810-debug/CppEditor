@@ -30,6 +30,7 @@ import androidx.appcompat.widget.AppCompatEditText
 import com.example.cppeditor.editor.BufferSearchEngine
 import com.example.cppeditor.editor.EditorAutocomplete
 import com.example.cppeditor.editor.EditorSyntaxController
+import com.example.cppeditor.editor.SearchMatch
 import com.example.cppeditor.language.FallbackSymbolSupport
 import com.example.cppeditor.language.LanguageSupport
 import com.example.cppeditor.language.NavSymbolItem
@@ -124,6 +125,23 @@ class EditorView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
     private val diagnosticBgPaint = Paint().apply { style = Paint.Style.FILL }
+
+    private val searchMatchPaint = Paint().apply {
+        color = Color.parseColor("#383B82F6")
+        style = Paint.Style.FILL
+    }
+    private val activeSearchMatchFillPaint = Paint().apply {
+        color = Color.parseColor("#55F59E0B")
+        style = Paint.Style.FILL
+    }
+    private val activeSearchMatchBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#F59E0B")
+        style = Paint.Style.STROKE
+        strokeWidth = dpToPx(1.35f)
+    }
+
+    private var searchHighlights: List<SearchMatch> = emptyList()
+    private var activeSearchHighlightIndex: Int = -1
 
     private val lineNumberRect = Rect()
     private val gutterLeftMarginPx: Int get() = dpToPx(6f).toInt()
@@ -269,6 +287,28 @@ class EditorView @JvmOverloads constructor(
         syntaxController.setLanguageSupport(currentLanguageSupport, reschedule = false)
         isSaveEnabled = false
         editorInitialized = true
+    }
+
+    fun setSearchHighlights(matches: List<SearchMatch>, activeIndex: Int) {
+        searchHighlights = matches
+        activeSearchHighlightIndex = activeIndex
+        invalidate()
+    }
+
+    fun clearSearchHighlights() {
+        searchHighlights = emptyList()
+        activeSearchHighlightIndex = -1
+        invalidate()
+    }
+
+    fun scrollToOffsetPreview(offset: Int) {
+        val layout = layout ?: return
+        val len = text?.length ?: return
+        val safe = offset.coerceIn(0, len)
+        val line = layout.getLineForOffset(safe)
+        val targetY = (layout.getLineTop(line) - height / 3).coerceAtLeast(0)
+        scrollTo(scrollX, targetY)
+        invalidate()
     }
 
     fun setLanguageSupport(support: LanguageSupport) {
@@ -1088,6 +1128,54 @@ class EditorView @JvmOverloads constructor(
         return spaces / 4
     }
 
+    private fun drawSearchHighlights(
+        canvas: Canvas,
+        layout: android.text.Layout,
+        firstVisible: Int,
+        lastVisible: Int,
+        padTop: Int
+    ) {
+        if (searchHighlights.isEmpty()) return
+        val contentLen = text?.length ?: return
+
+        searchHighlights.forEachIndexed { idx, match ->
+            val start = match.start.coerceIn(0, contentLen)
+            val end = match.end.coerceIn(start, contentLen)
+            if (start == end) return@forEachIndexed
+
+            val startLine = layout.getLineForOffset(start)
+            val endLine = layout.getLineForOffset(end)
+            if (endLine < firstVisible || startLine > lastVisible) return@forEachIndexed
+
+            val isActive = idx == activeSearchHighlightIndex
+            val fillPaint = if (isActive) activeSearchMatchFillPaint else searchMatchPaint
+
+            for (line in startLine.coerceAtLeast(firstVisible)..endLine.coerceAtMost(lastVisible)) {
+                if (foldController.isLineHidden(line + 1)) continue
+                val lineStart = layout.getLineStart(line)
+                val lineEnd = layout.getLineEnd(line)
+                val segStart = start.coerceAtLeast(lineStart)
+                val segEnd = end.coerceAtMost(lineEnd)
+                if (segEnd <= segStart) continue
+
+                val left = layout.getPrimaryHorizontal(segStart)
+                val right = if (segEnd == lineEnd) {
+                    layout.getLineRight(line).coerceAtLeast(left + spaceWidth * 0.5f)
+                } else {
+                    layout.getPrimaryHorizontal(segEnd).coerceAtLeast(left + spaceWidth * 0.5f)
+                }
+
+                val top = (padTop + layout.getLineTop(line)).toFloat()
+                val bottom = (padTop + layout.getLineBottom(line)).toFloat()
+
+                canvas.drawRect(left, top, right, bottom, fillPaint)
+                if (isActive) {
+                    canvas.drawRect(left, top, right, bottom, activeSearchMatchBorderPaint)
+                }
+            }
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         val layout = layout ?: run { super.onDraw(canvas); return }
 
@@ -1155,6 +1243,8 @@ class EditorView @JvmOverloads constructor(
                 canvas.drawLine(x, lineTop, x, lineBottom, guidePaint)
             }
         }
+
+        drawSearchHighlights(canvas, layout, firstVisible, lastVisible, padTop)
 
         super.onDraw(canvas)
 
