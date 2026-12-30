@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.cppeditor.language.LanguageRegistry
+import com.example.cppeditor.language.PlainTextLanguage
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -146,20 +147,11 @@ class TreeExplorerController(
     }
 
     private fun resolveFileIconRes(fileName: String): Int {
-        val lower = fileName.lowercase(Locale.ROOT)
-        val candidate = when {
-            lower.endsWith(".py") || lower.endsWith(".pyw") -> "ic_lang_python"
-            lower.endsWith(".c") -> "ic_lang_c"
-            lower.endsWith(".cpp") || lower.endsWith(".cc") || lower.endsWith(".cxx") ||
-                lower.endsWith(".hpp") || lower.endsWith(".hxx") || lower.endsWith(".hh") -> "ic_lang_cpp"
-            else -> null
+        val resolved = LanguageRegistry.forFileName(fileName)
+        if (resolved.id == PlainTextLanguage.id || resolved.iconRes == 0) {
+            return R.drawable.ic_file
         }
-        if (candidate != null) {
-            val resId = context.resources.getIdentifier(candidate, "drawable", context.packageName)
-            if (resId != 0) return resId
-        }
-        val langIcon = LanguageRegistry.forFileName(fileName).iconRes
-        return if (langIcon != 0) langIcon else R.drawable.ic_cpp
+        return resolved.iconRes
     }
 
     private fun ensureRootLoaded(uri: Uri, docId: String) {
