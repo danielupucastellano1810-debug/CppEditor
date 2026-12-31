@@ -22,7 +22,8 @@ class LocalCppBackend(
     private val nativeLibraryDir: String? = null,
     private val toolchainResolver: () -> File? = { null },
     private val targetTriple: String = "armv7a-linux-androideabi24",
-    private val sysrootResolver: () -> File? = { defaultSysrootDir(appFilesDir) }
+    private val sysrootResolver: () -> File? = { defaultSysrootDir(appFilesDir) },
+    private val autoInstallSysroot: Boolean = true
 ) : ExecutionBackend {
 
     override val id: String = "local-cpp"
@@ -242,12 +243,32 @@ class LocalCppBackend(
         return probe?.let { File(it.path) }
     }
 
+    private fun ensureSysroot(onLog: (String) -> Unit): File? {
+        val existing = sysrootResolver()
+        if (existing != null && existing.exists() && existing.isDirectory) {
+            return existing
+        }
+        if (!autoInstallSysroot) return null
+
+        val installer = SysrootInstaller(appFilesDir)
+        if (installer.isInstalled()) {
+            return defaultSysrootDir(appFilesDir)
+        }
+
+        val installResult = installer.installIfNeeded { status ->
+            postLog(onLog, "[SYSROOT] $status\n")
+        }
+        installResult.onFailure { err ->
+            postLog(onLog, "[WARN] No se pudo instalar sysroot automáticamente: ${err.message}\n")
+        }
+        return sysrootResolver() ?: defaultSysrootDir(appFilesDir)
+    }
+
     private fun buildTargetFlags(): List<String> =
         listOf("--target=${normalizedTargetTriple()}")
 
-    private fun buildSysrootFlags(languageId: String, isLinking: Boolean): List<String> {
-        val sysroot = sysrootResolver() ?: return emptyList()
-        if (!sysroot.exists() || !sysroot.isDirectory) return emptyList()
+    private fun buildSysrootFlags(sysroot: File?, languageId: String, isLinking: Boolean): List<String> {
+        if (sysroot == null || !sysroot.exists() || !sysroot.isDirectory) return emptyList()
 
         val flags = ArrayList<String>()
         flags.add("--sysroot=${sysroot.absolutePath}")
@@ -290,7 +311,7 @@ class LocalCppBackend(
         val sourceFile = File(cacheDir, safeName).apply { writeText(request.sourceContent) }
 
         val effectiveTarget = normalizedTargetTriple()
-        val sysrootDir = sysrootResolver()
+        val sysrootDir = ensureSysroot(onLog)
         val sysrootKey = sysrootDir?.absolutePath ?: "none"
         val contentHash = sha256(
             "${request.languageId}|$effectiveTarget|$sysrootKey|${request.flags}|${request.sourceContent}"
@@ -312,7 +333,7 @@ class LocalCppBackend(
                 add(compiler.absolutePath)
                 if (request.languageId == "cpp") add("-std=c++17")
                 addAll(buildTargetFlags())
-                addAll(buildSysrootFlags(request.languageId, isLinking = false))
+                addAll(buildSysrootFlags(sysrootDir, request.languageId, isLinking = false))
                 addAll(request.flags.split(" ").filter { it.isNotBlank() })
                 add("-c")
                 add(sourceFile.absolutePath)
@@ -350,7 +371,7 @@ class LocalCppBackend(
         val linkCmd = buildList {
             add(compiler.absolutePath)
             addAll(buildTargetFlags())
-            addAll(buildSysrootFlags(request.languageId, isLinking = true))
+            addAll(buildSysrootFlags(sysrootDir, request.languageId, isLinking = true))
             add(objFile.absolutePath)
             add("-o")
             add(binFile.absolutePath)
