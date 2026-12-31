@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 
 class LocalCppBackend(
     private val appFilesDir: File,
+    private val nativeLibraryDir: String? = null,
     private val toolchainResolver: () -> File? = { null }
 ) : ExecutionBackend {
 
@@ -29,12 +30,18 @@ class LocalCppBackend(
     @Volatile
     private var currentProcess: Process? = null
 
+    @Volatile
+    private var cancelledByUser = false
+
     override fun availabilityFor(language: LanguageSupport): BackendAvailability {
         if (language.id != "cpp" && language.id != "c") {
             return BackendAvailability.UNSUPPORTED_LANGUAGE
         }
-        val compiler = resolveCompilerBinary(language.id)
-        return if (compiler != null) BackendAvailability.READY else BackendAvailability.TOOLCHAIN_MISSING
+        return if (resolveCompilerBinary(language.id) != null) {
+            BackendAvailability.READY
+        } else {
+            BackendAvailability.TOOLCHAIN_MISSING
+        }
     }
 
     override fun compileAndRun(
@@ -49,9 +56,9 @@ class LocalCppBackend(
     ) {
         val compiler = resolveCompilerBinary(language.id)
         if (compiler == null) {
-            onBusyChanged(true)
             val msg = "[WARN] Toolchain de ${language.displayName} no encontrado en esta build.\n" +
                 "[INFO] El código puede editarse, pero la compilación local está deshabilitada.\n"
+            onBusyChanged(true)
             onLog(msg)
             onBusyChanged(false)
             onResult(BuildResult(exitCode = 127, stderr = msg))
@@ -75,10 +82,12 @@ class LocalCppBackend(
             timeoutSeconds = 20L
         )
 
+        cancelledByUser = false
         mainHandler.post { onBusyChanged(true) }
+
         executor.execute {
-            val start = System.currentTimeMillis()
-            val result = runCompileStep(compiler, request, onLog, start)
+            val startMs = System.currentTimeMillis()
+            val result = executePipeline(compiler, request, onLog, startMs)
             mainHandler.post {
                 onBusyChanged(false)
                 onResult(result)
@@ -87,13 +96,16 @@ class LocalCppBackend(
     }
 
     private fun resolveCompilerBinary(languageId: String): File? {
-        val root = toolchainResolver() ?: return null
         val binName = if (languageId == "c") "clang" else "clang++"
-        val candidate = File(root, "bin/$binName")
-        return candidate.takeIf { it.exists() && it.canExecute() }
+        val candidates = buildList {
+            toolchainResolver()?.let { add(File(it, "bin/$binName")) }
+            add(File(appFilesDir, "toolchains/llvm/bin/$binName"))
+            nativeLibraryDir?.let { add(File(it, "lib$binName.so")) }
+        }
+        return candidates.firstOrNull { it.exists() && it.canExecute() }
     }
 
-    private fun runCompileStep(
+    private fun executePipeline(
         compiler: File,
         request: BuildRequest,
         onLog: (String) -> Unit,
@@ -102,72 +114,133 @@ class LocalCppBackend(
         val cacheDir = File(appFilesDir, "build_cache/${sha256(request.workspaceDir.absolutePath)}").apply {
             mkdirs()
         }
-        val sourceFile = File(cacheDir, request.fileName).apply {
-            parentFile?.mkdirs()
-            writeText(request.sourceContent)
+        val safeName = request.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val sourceFile = File(cacheDir, safeName).apply { writeText(request.sourceContent) }
+
+        val contentHash = sha256("${request.languageId}|${request.flags}|${request.sourceContent}")
+        val objFile = File(cacheDir, "$contentHash.o")
+        val binFile = File(cacheDir, "$contentHash.bin")
+
+        val allDiagnostics = ArrayList<com.example.cppeditor.language.BuildDiagnostic>()
+        val combinedLogs = StringBuilder()
+
+        // 1. Compilar a objeto (con caché)
+        if (!objFile.exists()) {
+            val compileCmd = buildList {
+                add(compiler.absolutePath)
+                if (request.languageId == "cpp") add("-std=c++17")
+                addAll(request.flags.split(" ").filter { it.isNotBlank() })
+                add("-c")
+                add(sourceFile.absolutePath)
+                add("-o")
+                add(objFile.absolutePath)
+            }
+            postLog(onLog, "[CC] ${request.fileName} (${request.flags})\n")
+            val cc = runProcess(compileCmd, request.workspaceDir, request.timeoutSeconds)
+            combinedLogs.append(cc.output)
+            allDiagnostics.addAll(CompilerDiagnosticParser.parse(cc.output))
+
+            if (cc.timedOut) {
+                val msg = "error: compilación cancelada por timeout (${request.timeoutSeconds}s)\n"
+                postLog(onLog, msg)
+                return BuildResult(124, stderr = msg, durationMs = elapsed(startMs))
+            }
+            if (cc.output.isNotBlank()) postLog(onLog, cc.output)
+            if (cc.exitCode != 0) {
+                postLog(onLog, "[ERROR] Falló la compilación (exit ${cc.exitCode})\n")
+                return BuildResult(
+                    exitCode = cc.exitCode,
+                    stderr = cc.output,
+                    durationMs = elapsed(startMs),
+                    diagnostics = allDiagnostics
+                )
+            }
+        } else {
+            postLog(onLog, "[INFO] Caché de objeto reutilizada: ${objFile.name}\n")
         }
-        val objFile = File(cacheDir, "${sha256(request.fileName + request.flags + request.sourceContent)}.o")
 
-        val cmd = buildList {
-            add(compiler.absolutePath)
-            if (request.languageId == "cpp") add("-std=c++17")
-            addAll(request.flags.split(" ").filter { it.isNotBlank() })
-            add("-c")
-            add(sourceFile.absolutePath)
-            add("-o")
-            add(objFile.absolutePath)
+        // 2. Enlazar ejecutable
+        val linkCmd = listOf(
+            compiler.absolutePath,
+            objFile.absolutePath,
+            "-o",
+            binFile.absolutePath
+        )
+        postLog(onLog, "[LD] ${binFile.name}\n")
+        val ld = runProcess(linkCmd, request.workspaceDir, request.timeoutSeconds)
+        combinedLogs.append(ld.output)
+        allDiagnostics.addAll(CompilerDiagnosticParser.parse(ld.output))
+
+        if (ld.timedOut) {
+            val msg = "error: enlace cancelado por timeout (${request.timeoutSeconds}s)\n"
+            postLog(onLog, msg)
+            return BuildResult(124, stderr = msg, durationMs = elapsed(startMs))
         }
-
-        mainHandler.post { onLog("[CC] ${request.fileName} (${request.flags})\n") }
-
-        val process = ProcessBuilder(cmd)
-            .directory(request.workspaceDir)
-            .redirectErrorStream(false)
-            .start()
-        currentProcess = process
-
-        val finished = process.waitFor(request.timeoutSeconds, TimeUnit.SECONDS)
-        if (!finished) {
-            process.destroyForcibly()
-            currentProcess = null
-            val msg = "error: compilación cancelada por timeout (${request.timeoutSeconds}s)\n"
-            mainHandler.post { onLog(msg) }
+        if (ld.output.isNotBlank()) postLog(onLog, ld.output)
+        if (ld.exitCode != 0) {
+            postLog(onLog, "[ERROR] Falló el enlace (exit ${ld.exitCode})\n")
             return BuildResult(
-                exitCode = 124,
-                stderr = msg,
-                durationMs = System.currentTimeMillis() - startMs
+                exitCode = ld.exitCode,
+                stderr = ld.output,
+                durationMs = elapsed(startMs),
+                diagnostics = allDiagnostics
             )
         }
 
-        val stdout = process.inputStream.bufferedReader().use { it.readText() }
-        val stderr = process.errorStream.bufferedReader().use { it.readText() }
-        val exitCode = process.exitValue()
-        currentProcess = null
+        // 3. Ejecutar binario de consola (nota: en Android 10+ W^X puede bloquear exec() directo)
+        postLog(onLog, "$ ./${binFile.name}\n")
+        val run = runProcess(listOf(binFile.absolutePath), request.workspaceDir, request.timeoutSeconds)
+        combinedLogs.append(run.output)
 
-        val combined = buildString {
-            if (stdout.isNotBlank()) append(stdout)
-            if (stderr.isNotBlank()) append(stderr)
+        if (run.timedOut) {
+            val msg = "error: ejecución cancelada por timeout (${request.timeoutSeconds}s)\n"
+            postLog(onLog, msg)
+            return BuildResult(124, stderr = msg, durationMs = elapsed(startMs))
         }
-        val diagnostics = CompilerDiagnosticParser.parse(combined)
-
-        mainHandler.post {
-            if (combined.isNotBlank()) onLog(combined)
-            if (exitCode == 0) {
-                onLog("[SUCCESS] Objeto generado: ${objFile.name}\n")
-            } else {
-                onLog("[ERROR] Falló la compilación (exit $exitCode)\n")
-            }
-        }
+        if (run.output.isNotBlank()) postLog(onLog, run.output)
+        postLog(
+            onLog,
+            if (run.exitCode == 0) "[SUCCESS] Finalizó con código 0 (${elapsed(startMs)} ms)\n"
+            else "[ERROR] Finalizó con código ${run.exitCode} (${elapsed(startMs)} ms)\n"
+        )
 
         return BuildResult(
-            exitCode = exitCode,
-            stdout = stdout,
-            stderr = stderr,
-            durationMs = System.currentTimeMillis() - startMs,
-            diagnostics = diagnostics,
-            artifactPath = if (exitCode == 0) objFile.absolutePath else null
+            exitCode = run.exitCode,
+            stdout = run.output,
+            durationMs = elapsed(startMs),
+            diagnostics = allDiagnostics,
+            artifactPath = binFile.absolutePath
         )
     }
+
+    private data class ProcOutput(val exitCode: Int, val output: String, val timedOut: Boolean)
+
+    private fun runProcess(cmd: List<String>, workDir: File, timeoutSeconds: Long): ProcOutput {
+        val process = ProcessBuilder(cmd)
+            .directory(workDir)
+            .redirectErrorStream(true)
+            .start()
+        currentProcess = process
+
+        val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+        val output = runCatching {
+            process.inputStream.bufferedReader().use { it.readText() }
+        }.getOrDefault("")
+
+        currentProcess = null
+        if (!finished) {
+            process.destroyForcibly()
+            return ProcOutput(exitCode = 124, output = output, timedOut = true)
+        }
+        val code = if (cancelledByUser) 130 else process.exitValue()
+        return ProcOutput(exitCode = code, output = output, timedOut = false)
+    }
+
+    private fun postLog(onLog: (String) -> Unit, text: String) {
+        mainHandler.post { onLog(text) }
+    }
+
+    private fun elapsed(startMs: Long): Long = System.currentTimeMillis() - startMs
 
     private fun sha256(input: String): String =
         MessageDigest.getInstance("SHA-256")
@@ -175,6 +248,7 @@ class LocalCppBackend(
             .joinToString("") { "%02x".format(it) }
 
     override fun cancel() {
+        cancelledByUser = true
         currentProcess?.destroyForcibly()
         currentProcess = null
     }
