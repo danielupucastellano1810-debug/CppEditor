@@ -21,7 +21,7 @@ class LocalCppBackend(
     private val appFilesDir: File,
     private val nativeLibraryDir: String? = null,
     private val toolchainResolver: () -> File? = { null },
-    private val targetTriple: String = "aarch64-linux-android24",
+    private val targetTriple: String = "armv7a-linux-androideabi24",
     private val sysrootResolver: () -> File? = { defaultSysrootDir(appFilesDir) }
 ) : ExecutionBackend {
 
@@ -52,6 +52,15 @@ class LocalCppBackend(
                 File(appFilesDir, "toolchains/llvm/sysroot")
             )
             return candidates.firstOrNull { it.exists() && it.isDirectory }
+        }
+    }
+
+    private fun normalizedTargetTriple(): String {
+        val trimmed = targetTriple.trim()
+        return if (trimmed.isEmpty() || trimmed.equals("unknown", ignoreCase = true)) {
+            "armv7a-linux-androideabi24"
+        } else {
+            trimmed
         }
     }
 
@@ -233,12 +242,14 @@ class LocalCppBackend(
         return probe?.let { File(it.path) }
     }
 
+    private fun buildTargetFlags(): List<String> =
+        listOf("--target=${normalizedTargetTriple()}")
+
     private fun buildSysrootFlags(languageId: String, isLinking: Boolean): List<String> {
         val sysroot = sysrootResolver() ?: return emptyList()
         if (!sysroot.exists() || !sysroot.isDirectory) return emptyList()
 
         val flags = ArrayList<String>()
-        flags.add("--target=$targetTriple")
         flags.add("--sysroot=${sysroot.absolutePath}")
 
         val usrInclude = File(sysroot, "usr/include")
@@ -278,10 +289,11 @@ class LocalCppBackend(
         val safeName = request.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val sourceFile = File(cacheDir, safeName).apply { writeText(request.sourceContent) }
 
+        val effectiveTarget = normalizedTargetTriple()
         val sysrootDir = sysrootResolver()
         val sysrootKey = sysrootDir?.absolutePath ?: "none"
         val contentHash = sha256(
-            "${request.languageId}|$targetTriple|$sysrootKey|${request.flags}|${request.sourceContent}"
+            "${request.languageId}|$effectiveTarget|$sysrootKey|${request.flags}|${request.sourceContent}"
         )
         val objFile = File(cacheDir, "$contentHash.o")
         val binFile = File(cacheDir, "$contentHash.bin")
@@ -299,6 +311,7 @@ class LocalCppBackend(
             val compileCmd = buildList {
                 add(compiler.absolutePath)
                 if (request.languageId == "cpp") add("-std=c++17")
+                addAll(buildTargetFlags())
                 addAll(buildSysrootFlags(request.languageId, isLinking = false))
                 addAll(request.flags.split(" ").filter { it.isNotBlank() })
                 add("-c")
@@ -336,6 +349,7 @@ class LocalCppBackend(
 
         val linkCmd = buildList {
             add(compiler.absolutePath)
+            addAll(buildTargetFlags())
             addAll(buildSysrootFlags(request.languageId, isLinking = true))
             add(objFile.absolutePath)
             add("-o")
