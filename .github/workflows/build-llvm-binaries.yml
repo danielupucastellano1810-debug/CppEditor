@@ -50,18 +50,24 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /tmp/llvm-src/.git
           df -h
 
+      - name: Patch missing cstdint in SmallVector.h
+        run: |
+          set -euo pipefail
+          python3 - <<'EOF'
+          from pathlib import Path
+          p = Path("/tmp/llvm-src/llvm/include/llvm/ADT/SmallVector.h")
+          txt = p.read_text()
+          if "#include <cstdint>" not in txt:
+              p.write_text("#include <cstdint>\n" + txt)
+          EOF
+
       - name: Build native host TableGen tools
         run: |
           set -euo pipefail
-          EXTRA_CMAKE=()
-          if command -v clang >/dev/null 2>&1 && command -v clang++ >/dev/null 2>&1; then
-            EXTRA_CMAKE+=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++)
-          else
-            EXTRA_CMAKE+=(-DCMAKE_CXX_FLAGS="-include cstdint")
-          fi
-
           cmake -S /tmp/llvm-src/llvm -B /tmp/llvm-host-build -G Ninja \
-            "${EXTRA_CMAKE[@]}" \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_CXX_FLAGS="-include cstdint" \
             -DLLVM_ENABLE_PROJECTS="clang" \
             -DCMAKE_BUILD_TYPE=Release \
             -DLLVM_INCLUDE_BENCHMARKS=OFF \
@@ -88,6 +94,7 @@ jobs:
             -DCMAKE_ANDROID_ARCH_ABI="$ABI" \
             -DCMAKE_ANDROID_NDK="$ANDROID_NDK_HOME" \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-include cstdint" \
             -DLLVM_NATIVE_TOOL_DIR=/tmp/llvm-host-build/bin \
             -DCLANG_TABLEGEN=/tmp/llvm-host-build/bin/clang-tblgen \
             -DLLVM_TABLEGEN=/tmp/llvm-host-build/bin/llvm-tblgen \
