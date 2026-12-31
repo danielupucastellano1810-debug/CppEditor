@@ -38,7 +38,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          DEST="aplicacion/src/main/jniLibs/armeabi-v7a"
+          DEST="app/src/main/jniLibs/armeabi-v7a"
           mkdir -p "$DEST" /tmp/llvm-rel
 
           gh release download llvm-armeabi-v7a-r1 \
