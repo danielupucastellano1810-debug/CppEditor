@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import com.example.cppeditor.TabSessionManager
 import com.example.cppeditor.language.BackendAvailability
+import com.example.cppeditor.language.BuildDiagnostic
 import com.example.cppeditor.language.BuildRequest
 import com.example.cppeditor.language.BuildResult
 import com.example.cppeditor.language.CompilerDiagnosticParser
@@ -12,6 +13,7 @@ import com.example.cppeditor.language.ExecutionBackend
 import com.example.cppeditor.language.LanguageSupport
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -102,7 +104,7 @@ class LocalCppBackend(
             add(File(appFilesDir, "toolchains/llvm/bin/$binName"))
             nativeLibraryDir?.let { add(File(it, "lib$binName.so")) }
         }
-        return candidates.firstOrNull { it.exists() && it.canExecute() }
+        return candidates.firstOrNull { it.exists() && it.isFile && it.canExecute() }
     }
 
     private fun executePipeline(
@@ -121,11 +123,13 @@ class LocalCppBackend(
         val objFile = File(cacheDir, "$contentHash.o")
         val binFile = File(cacheDir, "$contentHash.bin")
 
-        val allDiagnostics = ArrayList<com.example.cppeditor.language.BuildDiagnostic>()
-        val combinedLogs = StringBuilder()
+        val allDiagnostics = ArrayList<BuildDiagnostic>()
+        val stdoutBuilder = StringBuilder()
+        val stderrBuilder = StringBuilder()
 
-        // 1. Compilar a objeto (con caché)
-        if (!objFile.exists()) {
+        // 1. Compilar a objeto (con caché sana)
+        if (!objFile.exists() || objFile.length() == 0L) {
+            objFile.delete()
             val compileCmd = buildList {
                 add(compiler.absolutePath)
                 if (request.languageId == "cpp") add("-std=c++17")
@@ -137,20 +141,24 @@ class LocalCppBackend(
             }
             postLog(onLog, "[CC] ${request.fileName} (${request.flags})\n")
             val cc = runProcess(compileCmd, request.workspaceDir, request.timeoutSeconds)
-            combinedLogs.append(cc.output)
-            allDiagnostics.addAll(CompilerDiagnosticParser.parse(cc.output))
+            stdoutBuilder.append(cc.stdout)
+            stderrBuilder.append(cc.stderr)
+            allDiagnostics.addAll(CompilerDiagnosticParser.parse(cc.stderr + "\n" + cc.stdout))
 
             if (cc.timedOut) {
                 val msg = "error: compilación cancelada por timeout (${request.timeoutSeconds}s)\n"
                 postLog(onLog, msg)
-                return BuildResult(124, stderr = msg, durationMs = elapsed(startMs))
+                return BuildResult(124, stdout = stdoutBuilder.toString(), stderr = stderrBuilder.toString() + msg, durationMs = elapsed(startMs))
             }
-            if (cc.output.isNotBlank()) postLog(onLog, cc.output)
+            if (cc.stdout.isNotBlank()) postLog(onLog, cc.stdout)
+            if (cc.stderr.isNotBlank()) postLog(onLog, cc.stderr)
             if (cc.exitCode != 0) {
+                objFile.delete()
                 postLog(onLog, "[ERROR] Falló la compilación (exit ${cc.exitCode})\n")
                 return BuildResult(
                     exitCode = cc.exitCode,
-                    stderr = cc.output,
+                    stdout = stdoutBuilder.toString(),
+                    stderr = stderrBuilder.toString(),
                     durationMs = elapsed(startMs),
                     diagnostics = allDiagnostics
                 )
@@ -168,36 +176,41 @@ class LocalCppBackend(
         )
         postLog(onLog, "[LD] ${binFile.name}\n")
         val ld = runProcess(linkCmd, request.workspaceDir, request.timeoutSeconds)
-        combinedLogs.append(ld.output)
-        allDiagnostics.addAll(CompilerDiagnosticParser.parse(ld.output))
+        stdoutBuilder.append(ld.stdout)
+        stderrBuilder.append(ld.stderr)
+        allDiagnostics.addAll(CompilerDiagnosticParser.parse(ld.stderr + "\n" + ld.stdout))
 
         if (ld.timedOut) {
             val msg = "error: enlace cancelado por timeout (${request.timeoutSeconds}s)\n"
             postLog(onLog, msg)
-            return BuildResult(124, stderr = msg, durationMs = elapsed(startMs))
+            return BuildResult(124, stdout = stdoutBuilder.toString(), stderr = stderrBuilder.toString() + msg, durationMs = elapsed(startMs))
         }
-        if (ld.output.isNotBlank()) postLog(onLog, ld.output)
+        if (ld.stdout.isNotBlank()) postLog(onLog, ld.stdout)
+        if (ld.stderr.isNotBlank()) postLog(onLog, ld.stderr)
         if (ld.exitCode != 0) {
             postLog(onLog, "[ERROR] Falló el enlace (exit ${ld.exitCode})\n")
             return BuildResult(
                 exitCode = ld.exitCode,
-                stderr = ld.output,
+                stdout = stdoutBuilder.toString(),
+                stderr = stderrBuilder.toString(),
                 durationMs = elapsed(startMs),
                 diagnostics = allDiagnostics
             )
         }
 
-        // 3. Ejecutar binario de consola (nota: en Android 10+ W^X puede bloquear exec() directo)
+        // 3. Ejecutar binario de consola (en Android 10+ W^X puede bloquear exec() directo)
         postLog(onLog, "$ ./${binFile.name}\n")
         val run = runProcess(listOf(binFile.absolutePath), request.workspaceDir, request.timeoutSeconds)
-        combinedLogs.append(run.output)
+        stdoutBuilder.append(run.stdout)
+        stderrBuilder.append(run.stderr)
 
         if (run.timedOut) {
             val msg = "error: ejecución cancelada por timeout (${request.timeoutSeconds}s)\n"
             postLog(onLog, msg)
-            return BuildResult(124, stderr = msg, durationMs = elapsed(startMs))
+            return BuildResult(124, stdout = stdoutBuilder.toString(), stderr = stderrBuilder.toString() + msg, durationMs = elapsed(startMs))
         }
-        if (run.output.isNotBlank()) postLog(onLog, run.output)
+        if (run.stdout.isNotBlank()) postLog(onLog, run.stdout)
+        if (run.stderr.isNotBlank()) postLog(onLog, run.stderr)
         postLog(
             onLog,
             if (run.exitCode == 0) "[SUCCESS] Finalizó con código 0 (${elapsed(startMs)} ms)\n"
@@ -206,34 +219,51 @@ class LocalCppBackend(
 
         return BuildResult(
             exitCode = run.exitCode,
-            stdout = run.output,
+            stdout = stdoutBuilder.toString(),
+            stderr = stderrBuilder.toString(),
             durationMs = elapsed(startMs),
             diagnostics = allDiagnostics,
             artifactPath = binFile.absolutePath
         )
     }
 
-    private data class ProcOutput(val exitCode: Int, val output: String, val timedOut: Boolean)
+    private data class ProcOutput(
+        val exitCode: Int,
+        val stdout: String,
+        val stderr: String,
+        val timedOut: Boolean
+    )
 
     private fun runProcess(cmd: List<String>, workDir: File, timeoutSeconds: Long): ProcOutput {
         val process = ProcessBuilder(cmd)
             .directory(workDir)
-            .redirectErrorStream(true)
+            .redirectErrorStream(false)
             .start()
         currentProcess = process
 
-        val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
-        val output = runCatching {
-            process.inputStream.bufferedReader().use { it.readText() }
-        }.getOrDefault("")
+        val ioPool = Executors.newFixedThreadPool(2)
+        val outFuture = ioPool.submit(Callable {
+            runCatching { process.inputStream.bufferedReader().use { it.readText() } }.getOrDefault("")
+        })
+        val errFuture = ioPool.submit(Callable {
+            runCatching { process.errorStream.bufferedReader().use { it.readText() } }.getOrDefault("")
+        })
 
-        currentProcess = null
+        val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
         if (!finished) {
             process.destroyForcibly()
-            return ProcOutput(exitCode = 124, output = output, timedOut = true)
+        }
+
+        val stdout = runCatching { outFuture.get(2, TimeUnit.SECONDS) }.getOrDefault("")
+        val stderr = runCatching { errFuture.get(2, TimeUnit.SECONDS) }.getOrDefault("")
+        ioPool.shutdownNow()
+        currentProcess = null
+
+        if (!finished) {
+            return ProcOutput(exitCode = 124, stdout = stdout, stderr = stderr, timedOut = true)
         }
         val code = if (cancelledByUser) 130 else process.exitValue()
-        return ProcOutput(exitCode = code, output = output, timedOut = false)
+        return ProcOutput(exitCode = code, stdout = stdout, stderr = stderr, timedOut = false)
     }
 
     private fun postLog(onLog: (String) -> Unit, text: String) {
