@@ -1,0 +1,75 @@
+name: Build Android LLVM jniLibs Artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_level:
+        description: "Android API level"
+        required: false
+        default: "24"
+      ndk_version:
+        description: "Android NDK version"
+        required: false
+        default: "r27c"
+
+jobs:
+  package-llvm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Android NDK
+        uses: android-actions/setup-ndk@v2
+        with:
+          ndk-version: ${{ inputs.ndk_version }}
+
+      - name: Stage arm64-v8a artifact skeleton
+        run: |
+          set -euo pipefail
+          API="${{ inputs.api_level }}"
+          TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          STAGE="dist/bracecode-llvm-arm64-v8a-api${API}"
+          JNI_OUT="${STAGE}/jniLibs/arm64-v8a"
+          SYSROOT_OUT="${STAGE}/sysroot"
+
+          mkdir -p "$JNI_OUT" "$SYSROOT_OUT"
+
+          # NOTA: Los binarios de $TOOLCHAIN/bin son para host Linux (x86_64),
+          # NO ejecutables en Android arm64-v8a. Sustituye esta sección por tu
+          # build nativa real de clang/lld compilada para aarch64-linux-android.
+          if [ -n "${ANDROID_LLVM_ARM64_BIN_DIR:-}" ] && [ -d "$ANDROID_LLVM_ARM64_BIN_DIR" ]; then
+            cp "$ANDROID_LLVM_ARM64_BIN_DIR/clang" "$JNI_OUT/libclang_bin.so"
+            cp "$ANDROID_LLVM_ARM64_BIN_DIR/clang++" "$JNI_OUT/libclangpp_bin.so"
+            cp "$ANDROID_LLVM_ARM64_BIN_DIR/ld.lld" "$JNI_OUT/liblld_bin.so"
+          else
+            echo "WARNING: No se proporcionó ANDROID_LLVM_ARM64_BIN_DIR; generando solo manifiesto y sysroot base." > "$JNI_OUT/README.txt"
+          fi
+
+          # Cabeceras base del sysroot para la ABI/API elegida
+          if [ -d "$TOOLCHAIN/sysroot/usr/include" ]; then
+            cp -r "$TOOLCHAIN/sysroot/usr/include" "$SYSROOT_OUT/"
+          fi
+
+          cat > "${STAGE}/manifest.json" <<EOF
+          {
+            "package": "bracecode-llvm-toolchain",
+            "abi": "arm64-v8a",
+            "apiLevel": ${API},
+            "ndkVersion": "${{ inputs.ndk_version }}",
+            "jniLibsLayout": "app/src/main/jniLibs/arm64-v8a/lib*.so"
+          }
+          EOF
+
+          (
+            cd "$STAGE"
+            find . -type f | sort | xargs sha256sum > SHA256SUMS.txt
+          )
+
+          tar -czf "dist/bracecode-llvm-arm64-v8a-api${API}.tar.gz" -C dist "bracecode-llvm-arm64-v8a-api${API}"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bracecode-llvm-arm64-v8a-api${{ inputs.api_level }}
+          path: dist/bracecode-llvm-arm64-v8a-api${{ inputs.api_level }}.tar.gz
