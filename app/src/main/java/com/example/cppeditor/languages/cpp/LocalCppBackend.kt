@@ -402,13 +402,17 @@ class LocalCppBackend(
         postLog(onLog, "[LD] ${binFile.name}\n")
         var ld = runProcessSafe(linkCmd, request.workspaceDir, request.timeoutSeconds, onLog)
 
-        val lldSo = nativeLibraryDir?.let { File(it, "liblld_bin.so") }
+        val lldSo = nativeLibraryDir?.let { dir ->
+            listOf("libld_lld.so", "liblld_bin.so")
+                .map { File(dir, it) }
+                .firstOrNull { it.exists() }
+        }
         val driverCouldNotExecuteLinker = ld.exitCode != 0 &&
             (ld.stderr.contains("doesn't exist", ignoreCase = true) ||
                 ld.stderr.contains("could not be executed", ignoreCase = true) ||
                 ld.stderr.contains("due to signal", ignoreCase = true))
 
-        if (driverCouldNotExecuteLinker && lldSo != null && lldSo.exists()) {
+        if (driverCouldNotExecuteLinker && lldSo != null) {
             postLog(onLog, "[INFO] Reintentando enlace directo con ${lldSo.name}...\n")
             val directLldCmd = buildDirectLldCommand(lldSo, sysrootDir, request.languageId, objFile, binFile)
             ld = runProcessSafe(directLldCmd, request.workspaceDir, request.timeoutSeconds, onLog)
@@ -486,8 +490,6 @@ class LocalCppBackend(
 
         return buildList {
             add(lldSo.absolutePath)
-            add("--flavor")
-            add("gnu")
             add("--hash-style=both")
             add("--eh-frame-hdr")
             add("-m")
