@@ -35,6 +35,92 @@ class LocalCppBackend(
     @Volatile
     private var cancelledByUser = false
 
+    data class CandidateProbe(
+        val source: String,
+        val path: String,
+        val exists: Boolean,
+        val isFile: Boolean,
+        val canExecute: Boolean
+    )
+
+    fun inspectToolchain(languageId: String = "cpp"): List<CandidateProbe> {
+        val binName = if (languageId == "c") "clang" else "clang++"
+        val probes = ArrayList<CandidateProbe>()
+
+        toolchainResolver()?.let { dir ->
+            val target = File(dir, "bin/$binName")
+            probes.add(
+                CandidateProbe(
+                    source = "resolver/override",
+                    path = target.absolutePath,
+                    exists = target.exists(),
+                    isFile = target.isFile,
+                    canExecute = target.canExecute()
+                )
+            )
+        }
+
+        val installed = File(appFilesDir, "toolchains/llvm/bin/$binName")
+        probes.add(
+            CandidateProbe(
+                source = "filesDir",
+                path = installed.absolutePath,
+                exists = installed.exists(),
+                isFile = installed.isFile,
+                canExecute = installed.canExecute()
+            )
+        )
+
+        if (!nativeLibraryDir.isNullOrBlank()) {
+            val nativeBin = File(nativeLibraryDir, "lib$binName.so")
+            probes.add(
+                CandidateProbe(
+                    source = "nativeLibraryDir",
+                    path = nativeBin.absolutePath,
+                    exists = nativeBin.exists(),
+                    isFile = nativeBin.isFile,
+                    canExecute = nativeBin.canExecute()
+                )
+            )
+        }
+
+        return probes
+    }
+
+    fun cacheSizeBytes(): Long {
+        val root = File(appFilesDir, "build_cache")
+        if (!root.exists()) return 0L
+        return root.walkTopDown()
+            .filter { it.isFile }
+            .sumOf { it.length() }
+    }
+
+    fun clearBuildCache(keepLatestFiles: Int = 0): Int {
+        val root = File(appFilesDir, "build_cache")
+        if (!root.exists()) return 0
+
+        val files = root.walkTopDown()
+            .filter { it.isFile }
+            .sortedByDescending { it.lastModified() }
+            .toList()
+
+        val toDelete = if (keepLatestFiles > 0) files.drop(keepLatestFiles) else files
+        var deleted = 0
+        for (file in toDelete) {
+            if (file.delete()) deleted++
+        }
+
+        // Limpia subdirectorios vacíos
+        root.walkTopDown()
+            .filter { it.isDirectory && it != root }
+            .toList()
+            .sortedByDescending { it.absolutePath.length }
+            .forEach { dir ->
+                if (dir.listFiles().isNullOrEmpty()) dir.delete()
+            }
+        return deleted
+    }
+
     override fun availabilityFor(language: LanguageSupport): BackendAvailability {
         if (language.id != "cpp" && language.id != "c") {
             return BackendAvailability.UNSUPPORTED_LANGUAGE
@@ -58,8 +144,12 @@ class LocalCppBackend(
     ) {
         val compiler = resolveCompilerBinary(language.id)
         if (compiler == null) {
+            val probes = inspectToolchain(language.id)
+            val details = probes.joinToString("\n") { p ->
+                "  - [${p.source}] ${p.path} (exists=${p.exists}, exec=${p.canExecute})"
+            }
             val msg = "[WARN] Toolchain de ${language.displayName} no encontrado en esta build.\n" +
-                "[INFO] El código puede editarse, pero la compilación local está deshabilitada.\n"
+                "[INFO] Rutas comprobadas:\n$details\n"
             onBusyChanged(true)
             onLog(msg)
             onBusyChanged(false)
@@ -98,13 +188,9 @@ class LocalCppBackend(
     }
 
     private fun resolveCompilerBinary(languageId: String): File? {
-        val binName = if (languageId == "c") "clang" else "clang++"
-        val candidates = buildList {
-            toolchainResolver()?.let { add(File(it, "bin/$binName")) }
-            add(File(appFilesDir, "toolchains/llvm/bin/$binName"))
-            nativeLibraryDir?.let { add(File(it, "lib$binName.so")) }
-        }
-        return candidates.firstOrNull { it.exists() && it.isFile && it.canExecute() }
+        val probe = inspectToolchain(languageId)
+            .firstOrNull { it.exists && it.isFile && it.canExecute }
+        return probe?.let { File(it.path) }
     }
 
     private fun executePipeline(
@@ -127,7 +213,6 @@ class LocalCppBackend(
         val stdoutBuilder = StringBuilder()
         val stderrBuilder = StringBuilder()
 
-        // 1. Compilar a objeto (con caché sana)
         if (!objFile.exists() || objFile.length() == 0L) {
             objFile.delete()
             val compileCmd = buildList {
@@ -167,7 +252,6 @@ class LocalCppBackend(
             postLog(onLog, "[INFO] Caché de objeto reutilizada: ${objFile.name}\n")
         }
 
-        // 2. Enlazar ejecutable
         val linkCmd = listOf(
             compiler.absolutePath,
             objFile.absolutePath,
@@ -198,7 +282,6 @@ class LocalCppBackend(
             )
         }
 
-        // 3. Ejecutar binario de consola (en Android 10+ W^X puede bloquear exec() directo)
         postLog(onLog, "$ ./${binFile.name}\n")
         val run = runProcess(listOf(binFile.absolutePath), request.workspaceDir, request.timeoutSeconds)
         stdoutBuilder.append(run.stdout)
