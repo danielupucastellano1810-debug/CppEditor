@@ -81,6 +81,17 @@ class BraceCodeApp : Application() {
 
         val nativeLibDir = applicationInfo.nativeLibraryDir
         if (!nativeLibDir.isNullOrBlank()) {
+            val nativeDir = File(nativeLibDir)
+            if (nativeDir.exists() && nativeDir.isDirectory) {
+                val hasToolchainLib = nativeDir.listFiles()?.any { file ->
+                    file.name.startsWith("lib") &&
+                        (file.name.contains("clang", ignoreCase = true) || file.name.contains("lld", ignoreCase = true))
+                } == true
+                if (hasToolchainLib) {
+                    return nativeDir
+                }
+            }
+
             val nativeToolchainDir = File(nativeLibDir, "llvm")
             if (nativeToolchainDir.exists() && nativeToolchainDir.isDirectory) {
                 return nativeToolchainDir
