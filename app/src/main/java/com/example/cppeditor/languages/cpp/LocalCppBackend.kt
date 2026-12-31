@@ -273,15 +273,13 @@ class LocalCppBackend(
         val flags = ArrayList<String>()
         flags.add("--sysroot=${sysroot.absolutePath}")
 
-        val usrInclude = File(sysroot, "usr/include")
-        if (usrInclude.exists()) {
-            flags.add("-isystem")
-            flags.add(usrInclude.absolutePath)
-        }
-
         if (languageId == "cpp") {
-            val cxxInclude = File(sysroot, "include/c++/v1")
-            if (cxxInclude.exists()) {
+            val cxxCandidates = listOf(
+                File(sysroot, "include/c++/v1"),
+                File(sysroot, "usr/include/c++/v1")
+            )
+            cxxCandidates.firstOrNull { it.isDirectory }?.let { cxxInclude ->
+                flags.add("-stdlib=libc++")
                 flags.add("-isystem")
                 flags.add(cxxInclude.absolutePath)
             }
