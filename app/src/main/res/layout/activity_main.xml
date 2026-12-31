@@ -324,7 +324,7 @@
                 android:layout_width="60dp"
                 android:layout_height="60dp"
                 android:src="@drawable/ic_folder_empty"
-                android:tint="#35B8FF"
+                app:tint="#35B8FF"
                 android:contentDescription="@null" />
 
             <TextView
@@ -422,7 +422,7 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Drawer derecho: Consola / Termux -->
+    <!-- Drawer derecho: Consola -->
     <LinearLayout
         android:id="@+id/rightDrawer"
         android:layout_width="320dp"
@@ -437,7 +437,7 @@
         android:clickable="true"
         android:focusable="true">
 
-        <!-- Cabecera subida con icono de terminal a la derecha -->
+        <!-- Cabecera con icono de terminal a la derecha -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="28dp"
@@ -449,7 +449,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:fontFamily="monospace"
-                android:text="CONSOLA / TERMUX"
+                android:text="CONSOLA"
                 android:textColor="@color/text_muted"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -461,48 +461,12 @@
                 android:contentDescription="Terminal" />
         </LinearLayout>
 
-        <!-- Estado de Termux + punto verde/rojo -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
-
-            <TextView
-                android:id="@+id/tvTermuxStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textColor="@color/text_secondary"
-                android:textSize="11.5sp"
-                android:text="Comprobando Termux..." />
-
-            <View
-                android:id="@+id/viewTermuxDot"
-                android:layout_width="8dp"
-                android:layout_height="8dp"
-                android:layout_marginStart="7dp"
-                android:background="@drawable/bg_status_dot" />
-        </LinearLayout>
-
-        <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/btnInstallTermux"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:layout_marginTop="10dp"
-            android:text="Instalar Termux"
-            android:textAllCaps="false"
-            android:textSize="12sp"
-            android:textStyle="bold"
-            android:textColor="@color/bg_dark"
-            android:background="@drawable/bg_btn_compile" />
-
         <LinearLayout
             android:id="@+id/consolePanel"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:orientation="vertical">
 
             <!-- Barra SALIDA cerrada y redondeada -->
@@ -581,7 +545,7 @@
                     android:paddingEnd="14dp"
                     android:background="@drawable/bg_console_tab_active"
                     android:fontFamily="monospace"
-                    android:text="termux: ~/workspace $"
+                    android:text="salida: ~/workspace $"
                     android:textColor="@color/text_primary"
                     android:textSize="11sp" />
             </LinearLayout>
