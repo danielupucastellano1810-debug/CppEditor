@@ -35,6 +35,7 @@ import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.cppeditor.QuickBarAdapter.QuickAction
+import com.example.cppeditor.language.BuildDiagnostic
 import com.example.cppeditor.language.DiagnosticSpan
 import com.example.cppeditor.language.LanguageRegistry
 import com.example.cppeditor.language.LanguageSupport
@@ -87,6 +88,7 @@ class MainActivity : AppCompatActivity() {
     private var currentCol = 1
     private var lastDiagnosticsErrors = 0
     private var lastDiagnosticsWarnings = 0
+    private var compilerDiagnostics: Map<Int, DiagnosticSpan.Severity> = emptyMap()
     private var readOnlyEnabled = false
 
     private val openFolderLauncher =
@@ -152,6 +154,8 @@ class MainActivity : AppCompatActivity() {
         dialogs = EditorDialogs(this, ::applyPressFeedback)
         searchController = SearchBarController(this, editorView, ::applyPressFeedback)
 
+        val appBackend = (application as BraceCodeApp).executionBackend
+
         buildRunner = BuildRunnerController(
             context = this,
             filesDir = filesDir,
@@ -159,7 +163,9 @@ class MainActivity : AppCompatActivity() {
             tvConsoleOutput = tvConsoleOutput,
             consoleScroll = consoleScroll,
             btnCompile = btnCompile,
-            onOpenConsoleDrawer = { drawerLayout.openDrawer(GravityCompat.END) }
+            onOpenConsoleDrawer = { drawerLayout.openDrawer(GravityCompat.END) },
+            backend = appBackend,
+            onDiagnosticsReceived = ::applyCompilerDiagnostics
         )
 
         tabManager = TabSessionManager(
@@ -171,6 +177,7 @@ class MainActivity : AppCompatActivity() {
             tvModifiedIndicator = tvModifiedIndicator,
             resolveLanguageIcon = ::resolveLanguageIconRes,
             onActiveTabChanged = { tab, rootProvider, treeProvider ->
+                compilerDiagnostics = emptyMap()
                 activeFilePath = tab.localFile?.absolutePath
                 if (treeProvider() != null) {
                     treeExplorer.setActiveFileUri(tab.uri)
@@ -395,6 +402,7 @@ class MainActivity : AppCompatActivity() {
             updateStatusBar()
         }
         editorView.onDocumentModified = {
+            compilerDiagnostics = emptyMap()
             tabManager.markActiveModified()
             runLocalDiagnostics()
         }
@@ -766,16 +774,48 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyCompilerDiagnostics(diagnostics: List<BuildDiagnostic>) {
+        val byLine = HashMap<Int, DiagnosticSpan.Severity>()
+        for (diag in diagnostics) {
+            val current = byLine[diag.line]
+            if (current == null || diag.severity == DiagnosticSpan.Severity.ERROR) {
+                byLine[diag.line] = diag.severity
+            }
+        }
+        compilerDiagnostics = byLine
+        runLocalDiagnostics()
+    }
+
     private fun runLocalDiagnostics() {
         val lang = tabManager.activeTab?.language ?: LanguageRegistry.forFileName(tvActiveFile.text?.toString().orEmpty())
         val spans = lang.diagnostics.analyze(editorView.text?.toString().orEmpty())
+        val merged = HashMap<Int, DiagnosticSpan.Severity>()
+        for (span in spans) {
+            val current = merged[span.line]
+            if (current == null || span.severity == DiagnosticSpan.Severity.ERROR) {
+                merged[span.line] = span.severity
+            }
+        }
+        for ((line, severity) in compilerDiagnostics) {
+            val current = merged[line]
+            if (current == null || severity == DiagnosticSpan.Severity.ERROR) {
+                merged[line] = severity
+            }
+        }
+
         val diagMap = HashMap<Int, Int>()
         var errors = 0
         var warnings = 0
-        for (span in spans) {
-            when (span.severity) {
-                DiagnosticSpan.Severity.ERROR -> { diagMap[span.line] = 0xEF4444; errors++ }
-                DiagnosticSpan.Severity.WARNING -> { diagMap.putIfAbsent(span.line, 0xF59E0B); warnings++ }
+        for ((line, severity) in merged) {
+            when (severity) {
+                DiagnosticSpan.Severity.ERROR -> {
+                    diagMap[line] = 0xEF4444
+                    errors++
+                }
+                DiagnosticSpan.Severity.WARNING -> {
+                    diagMap[line] = 0xF59E0B
+                    warnings++
+                }
             }
         }
         lastDiagnosticsErrors = errors
