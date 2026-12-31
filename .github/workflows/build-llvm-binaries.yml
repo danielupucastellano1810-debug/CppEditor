@@ -118,6 +118,7 @@ jobs:
           cp /tmp/llvm-build/bin/clang "$OUT_DIR/libclang_bin.so"
           cp /tmp/llvm-build/bin/clang "$OUT_DIR/libclangpp_bin.so"
           cp /tmp/llvm-build/bin/lld "$OUT_DIR/liblld_bin.so"
+          cp /tmp/llvm-build/bin/lld "$OUT_DIR/libld_lld.so"
 
       - name: Upload jniLibs artifact
         uses: actions/upload-artifact@v4
