@@ -2,6 +2,7 @@ package com.example.cppeditor
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import com.example.cppeditor.language.ExecutionBackend
 import com.example.cppeditor.language.LanguagePluginEntry
 import com.example.cppeditor.language.LanguageRegistry
@@ -30,7 +31,8 @@ class BraceCodeApp : Application() {
         val cppBackend = LocalCppBackend(
             appFilesDir = filesDir,
             nativeLibraryDir = applicationInfo.nativeLibraryDir,
-            toolchainResolver = { resolveLocalCppToolchainDir() }
+            toolchainResolver = { resolveLocalCppToolchainDir() },
+            targetTriple = resolveTargetTriple()
         )
         localCppBackend = cppBackend
 
@@ -62,6 +64,22 @@ class BraceCodeApp : Application() {
                 )
             )
         )
+    }
+
+    private fun resolveTargetTriple(): String {
+        val prefs = getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
+        val overrideTriple = prefs.getString("toolchain_target_triple_override", null)
+        if (!overrideTriple.isNullOrBlank()) {
+            return overrideTriple.trim()
+        }
+
+        val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
+        return when (primaryAbi) {
+            "armeabi-v7a" -> "armv7a-linux-androideabi24"
+            "x86_64" -> "x86_64-linux-android24"
+            "x86" -> "i686-linux-android24"
+            else -> "aarch64-linux-android24"
+        }
     }
 
     private fun resolveLocalCppToolchainDir(): File? {
