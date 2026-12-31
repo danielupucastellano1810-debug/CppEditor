@@ -20,18 +20,22 @@ class BraceCodeApp : Application() {
     lateinit var executionBackend: ExecutionBackend
         private set
 
+    lateinit var localCppBackend: LocalCppBackend
+        private set
+
     override fun onCreate() {
         super.onCreate()
         LanguageRegistry.register(PlainTextLanguage, isFallback = true)
 
+        val cppBackend = LocalCppBackend(
+            appFilesDir = filesDir,
+            nativeLibraryDir = applicationInfo.nativeLibraryDir,
+            toolchainResolver = { resolveLocalCppToolchainDir() }
+        )
+        localCppBackend = cppBackend
+
         executionBackend = RoutingExecutionBackend(
-            backends = listOf(
-                LocalCppBackend(
-                    appFilesDir = filesDir,
-                    nativeLibraryDir = applicationInfo.nativeLibraryDir,
-                    toolchainResolver = { resolveLocalCppToolchainDir() }
-                )
-            ),
+            backends = listOf(cppBackend),
             fallback = UnconfiguredBackend()
         )
 
