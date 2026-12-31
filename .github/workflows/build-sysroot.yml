@@ -38,6 +38,12 @@ jobs:
             cp -a "$SRC_SYSROOT/include/c++/v1" "$OUT_DIR/include/c++/"
           fi
 
+          # Cabeceras builtin de Clang (stdarg.h, stddef.h, etc.)
+          CLANG_VER_DIR=$(find "$LLVM_PREBUILT/lib/clang" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          test -n "$CLANG_VER_DIR" && test -d "$CLANG_VER_DIR/include"
+          mkdir -p "$OUT_DIR/clang-resource-dir"
+          cp -a "$CLANG_VER_DIR/include" "$OUT_DIR/clang-resource-dir/"
+
           # Librerías y CRT solo para armv7a / API 24
           mkdir -p "$OUT_DIR/usr/lib/arm-linux-androideabi/24"
           cp -a "$SRC_SYSROOT/usr/lib/arm-linux-androideabi/24/." "$OUT_DIR/usr/lib/arm-linux-androideabi/24/"
