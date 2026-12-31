@@ -1,0 +1,73 @@
+name: Build Android ARMv7 Sysroot Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-sysroot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Set up Android SDK & NDK
+        run: |
+          export ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "ndk;26.1.10909125"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125" >> $GITHUB_ENV
+
+      - name: Package slim armeabi-v7a API 24 sysroot
+        run: |
+          set -euo pipefail
+          LLVM_PREBUILT="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+          SRC_SYSROOT="$LLVM_PREBUILT/sysroot"
+          OUT_DIR="/tmp/sysroot-pack/sysroot"
+          mkdir -p "$OUT_DIR/usr" "$OUT_DIR/include/c++"
+
+          # Cabeceras C/POSIX/Android
+          cp -a "$SRC_SYSROOT/usr/include" "$OUT_DIR/usr/"
+
+          # Cabeceras C++ (libc++)
+          if [ -d "$LLVM_PREBUILT/include/c++/v1" ]; then
+            cp -a "$LLVM_PREBUILT/include/c++/v1" "$OUT_DIR/include/c++/"
+          elif [ -d "$SRC_SYSROOT/include/c++/v1" ]; then
+            cp -a "$SRC_SYSROOT/include/c++/v1" "$OUT_DIR/include/c++/"
+          fi
+
+          # Librerías y CRT solo para armv7a / API 24
+          mkdir -p "$OUT_DIR/usr/lib/arm-linux-androideabi/24"
+          cp -a "$SRC_SYSROOT/usr/lib/arm-linux-androideabi/24/." "$OUT_DIR/usr/lib/arm-linux-androideabi/24/"
+          if [ -d "$SRC_SYSROOT/usr/lib/arm-linux-androideabi" ]; then
+            find "$SRC_SYSROOT/usr/lib/arm-linux-androideabi" -maxdepth 1 -type f \
+              -exec cp -a {} "$OUT_DIR/usr/lib/arm-linux-androideabi/" \;
+          fi
+
+          # Limpiar arquitecturas que no usas dentro de usr/include/asm si aplica
+          rm -rf "$OUT_DIR/usr/include/aarch64-linux-android" \
+                 "$OUT_DIR/usr/include/x86_64-linux-android" \
+                 "$OUT_DIR/usr/include/i686-linux-android" \
+                 "$OUT_DIR/usr/include/riscv64-linux-android" 2>/dev/null || true
+
+          cd /tmp/sysroot-pack
+          zip -rq /tmp/android-sysroot-armeabi-v7a-api24.zip sysroot
+          ls -lh /tmp/android-sysroot-armeabi-v7a-api24.zip
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="sysroot-armeabi-v7a-api24-r1"
+          ASSET="/tmp/android-sysroot-armeabi-v7a-api24.zip"
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" "$ASSET" \
+              --repo "${{ github.repository }}" \
+              --title "Android sysroot armeabi-v7a API 24 (r1)" \
+              --notes "Slim sysroot from NDK 26.1.10909125 for armeabi-v7a API 24"
+          fi
