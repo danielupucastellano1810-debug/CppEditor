@@ -20,20 +20,33 @@ jobs:
     steps:
       - name: Install host build tools
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build python3
+          sudo apt-get install -y --no-install-recommends cmake ninja-build python3 curl unzip
 
       - name: Checkout llvm-project
         run: |
+          set -euo pipefail
           git clone --depth 1 --branch "${{ inputs.llvm_ref }}" https://github.com/llvm/llvm-project.git /tmp/llvm-src
 
-      - name: Install Android NDK
-        uses: android-actions/setup-ndk@v2
-        with:
-          ndk-version: r26c
+      - name: Install Android NDK (r26c)
+        run: |
+          set -euo pipefail
+          NDK_VERSION="26.3.11579264"
+          if [ -n "${ANDROID_HOME:-}" ] && command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --install "ndk;${NDK_VERSION}"
+            NDK_DIR="$ANDROID_HOME/ndk/${NDK_VERSION}"
+          else
+            curl -fsSL -o /tmp/ndk.zip "https://dl.google.com/android/repository/android-ndk-r26c-linux.zip"
+            mkdir -p /tmp/ndk
+            unzip -q /tmp/ndk.zip -d /tmp/ndk
+            NDK_DIR="/tmp/ndk/android-ndk-r26c"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
 
       - name: Free up runner disk space
         run: |
+          set -euo pipefail
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /tmp/llvm-src/.git
           df -h
 
