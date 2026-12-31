@@ -486,7 +486,8 @@ class LocalCppBackend(
 
         return buildList {
             add(lldSo.absolutePath)
-            add("ld.lld")
+            add("--flavor")
+            add("gnu")
             add("--hash-style=both")
             add("--eh-frame-hdr")
             add("-m")
