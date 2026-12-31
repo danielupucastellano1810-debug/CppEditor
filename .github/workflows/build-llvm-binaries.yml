@@ -18,6 +18,11 @@ jobs:
     timeout-minutes: 360
 
     steps:
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build python3
+
       - name: Checkout llvm-project
         run: |
           git clone --depth 1 --branch "${{ inputs.llvm_ref }}" https://github.com/llvm/llvm-project.git /tmp/llvm-src
@@ -32,20 +37,27 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /tmp/llvm-src/.git
           df -h
 
+      - name: Build native host TableGen tools
+        run: |
+          set -euo pipefail
+          cmake -S /tmp/llvm-src/llvm -B /tmp/llvm-host-build -G Ninja \
+            -DLLVM_ENABLE_PROJECTS="clang" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_INCLUDE_EXAMPLES=OFF \
+            -DLLVM_INCLUDE_TESTS=OFF
+
+          ninja -C /tmp/llvm-host-build llvm-tblgen clang-tblgen
+
       - name: Cross-compile clang and lld for Android
         run: |
           set -euo pipefail
           ABI="${{ inputs.abi }}"
           if [ "$ABI" = "armeabi-v7a" ]; then
-            TRIPLE="armv7a-linux-androideabi"
             LLVM_ARCH="ARM"
           else
-            TRIPLE="aarch64-linux-android"
             LLVM_ARCH="AArch64"
           fi
-
-          TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
-          SYSROOT="$TOOLCHAIN/sysroot"
 
           cmake -S /tmp/llvm-src/llvm -B /tmp/llvm-build -G Ninja \
             -DLLVM_ENABLE_PROJECTS="clang;lld" \
@@ -55,6 +67,9 @@ jobs:
             -DCMAKE_ANDROID_ARCH_ABI="$ABI" \
             -DCMAKE_ANDROID_NDK="$ANDROID_NDK_HOME" \
             -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_NATIVE_TOOL_DIR=/tmp/llvm-host-build/bin \
+            -DCLANG_TABLEGEN=/tmp/llvm-host-build/bin/clang-tblgen \
+            -DLLVM_TABLEGEN=/tmp/llvm-host-build/bin/llvm-tblgen \
             -DLLVM_ENABLE_ASSERTIONS=OFF \
             -DLLVM_BUILD_EXAMPLES=OFF \
             -DLLVM_INCLUDE_EXAMPLES=OFF \
@@ -73,7 +88,7 @@ jobs:
           OUT_DIR="out/jniLibs/${ABI}"
           mkdir -p "$OUT_DIR"
           cp /tmp/llvm-build/bin/clang "$OUT_DIR/libclang_bin.so"
-          ln -sf libclang_bin.so "$OUT_DIR/libclangpp_bin.so"
+          cp /tmp/llvm-build/bin/clang "$OUT_DIR/libclangpp_bin.so"
           cp /tmp/llvm-build/bin/lld "$OUT_DIR/liblld_bin.so"
 
       - name: Upload jniLibs artifact
