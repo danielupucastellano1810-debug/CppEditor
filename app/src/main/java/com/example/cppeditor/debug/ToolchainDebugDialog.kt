@@ -2,10 +2,12 @@ package com.example.cppeditor.debug
 
 import android.app.AlertDialog
 import android.content.Context
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 
 object ToolchainDebugDialog {
 
@@ -28,9 +30,27 @@ object ToolchainDebugDialog {
         }
 
         val input = EditText(context).apply {
-            hint = "/data/data/com.example.cppeditor/files/toolchains/llvm"
+            hint = File(context.filesDir, "toolchains/llvm").absolutePath
             setText(current)
             setSingleLine(true)
+        }
+
+        val createTestDirBtn = Button(context).apply {
+            text = "Crear carpeta prueba (files/toolchains/llvm/bin)"
+            setOnClickListener {
+                val llvmDir = File(context.filesDir, "toolchains/llvm")
+                val binDir = File(llvmDir, "bin")
+                val created = binDir.mkdirs() || binDir.exists()
+                if (!created) {
+                    Toast.makeText(context, "No se pudo crear la carpeta", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                input.setText(llvmDir.absolutePath)
+                val report = MobileToolchainValidator.saveOverride(context, llvmDir.absolutePath)
+                infoView.text = "Estado actual: ${report.summary}\nCaché build_cache: ${cacheSizeProvider() / 1024} KB"
+                Toast.makeText(context, report.summary, Toast.LENGTH_LONG).show()
+                onChanged()
+            }
         }
 
         val container = LinearLayout(context).apply {
@@ -38,6 +58,7 @@ object ToolchainDebugDialog {
             setPadding(pad, pad / 2, pad, 0)
             addView(infoView)
             addView(input)
+            addView(createTestDirBtn)
         }
 
         AlertDialog.Builder(context)
