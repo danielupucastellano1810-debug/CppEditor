@@ -33,6 +33,27 @@ jobs:
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125" >> $GITHUB_ENV
 
+      - name: Download LLVM armeabi-v7a jniLibs from Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          DEST="aplicacion/src/main/jniLibs/armeabi-v7a"
+          mkdir -p "$DEST" /tmp/llvm-rel
+
+          gh release download llvm-armeabi-v7a-r1 \
+            --repo "${{ github.repository }}" \
+            --pattern "android-llvm-jnilibs-armeabi-v7a.zip" \
+            --dir /tmp/llvm-rel
+
+          unzip -qo /tmp/llvm-rel/android-llvm-jnilibs-armeabi-v7a.zip -d /tmp/llvm-rel/extracted
+          find /tmp/llvm-rel/extracted -name '*.so' -exec cp -f {} "$DEST/" \;
+
+          ls -lh "$DEST"
+          test -f "$DEST/libclang_bin.so"
+          test -f "$DEST/libclangpp_bin.so"
+          test -f "$DEST/liblld_bin.so"
+
       - name: Build debug APK
         run: |
           chmod +x gradlew
