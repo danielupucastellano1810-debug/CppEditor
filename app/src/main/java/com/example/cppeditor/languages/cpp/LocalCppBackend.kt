@@ -77,9 +77,7 @@ class LocalCppBackend(
 
         for (base in candidates) {
             if (!base.isDirectory) continue
-            // Si ya contiene include/stdarg.h directamente
             if (File(base, "include/stdarg.h").isFile) return base
-            // Si es lib/clang/<version>/include/stdarg.h
             val versioned = base.listFiles()
                 ?.filter { it.isDirectory && File(it, "include/stdarg.h").isFile }
                 ?.maxByOrNull { it.name }
@@ -321,11 +319,17 @@ class LocalCppBackend(
             }
         }
 
-        if (isLinking) {
-            val hasLldInNative = !nativeLibraryDir.isNullOrBlank() &&
-                File(nativeLibraryDir, "liblld_bin.so").exists()
-            if (hasLldInNative) {
+        if (isLinking && !nativeLibraryDir.isNullOrBlank()) {
+            val lldBin = File(appFilesDir, "toolchains/llvm/bin/ld.lld")
+            val lldSo = File(nativeLibraryDir, "liblld_bin.so")
+            if (lldBin.canExecute()) {
+                flags.add("-B${lldBin.parentFile.absolutePath}")
                 flags.add("-fuse-ld=lld")
+            } else if (lldSo.exists()) {
+                postLog(
+                    onLog,
+                    "[INFO] Omitiendo -fuse-ld=lld (solo existe ${lldSo.name} en nativeLibraryDir)\n"
+                )
             }
         }
 
