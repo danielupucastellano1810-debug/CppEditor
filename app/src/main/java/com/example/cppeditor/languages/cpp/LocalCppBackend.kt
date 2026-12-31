@@ -45,19 +45,38 @@ class LocalCppBackend(
 
     fun inspectToolchain(languageId: String = "cpp"): List<CandidateProbe> {
         val binName = if (languageId == "c") "clang" else "clang++"
+        val nativeCandidates = if (languageId == "c") {
+            listOf("libclang.so", "libclang_bin.so")
+        } else {
+            listOf("libclang++.so", "libclangpp_bin.so", "libclang.so", "libclang_bin.so")
+        }
         val probes = ArrayList<CandidateProbe>()
 
         toolchainResolver()?.let { dir ->
-            val target = File(dir, "bin/$binName")
+            val binTarget = File(dir, "bin/$binName")
             probes.add(
                 CandidateProbe(
                     source = "resolver/override",
-                    path = target.absolutePath,
-                    exists = target.exists(),
-                    isFile = target.isFile,
-                    canExecute = target.canExecute()
+                    path = binTarget.absolutePath,
+                    exists = binTarget.exists(),
+                    isFile = binTarget.isFile,
+                    canExecute = binTarget.canExecute()
                 )
             )
+            nativeCandidates.forEach { libName ->
+                val libTarget = File(dir, libName)
+                if (libTarget.exists()) {
+                    probes.add(
+                        CandidateProbe(
+                            source = "resolver/jni",
+                            path = libTarget.absolutePath,
+                            exists = libTarget.exists(),
+                            isFile = libTarget.isFile,
+                            canExecute = libTarget.canExecute()
+                        )
+                    )
+                }
+            }
         }
 
         val installed = File(appFilesDir, "toolchains/llvm/bin/$binName")
@@ -72,16 +91,18 @@ class LocalCppBackend(
         )
 
         if (!nativeLibraryDir.isNullOrBlank()) {
-            val nativeBin = File(nativeLibraryDir, "lib$binName.so")
-            probes.add(
-                CandidateProbe(
-                    source = "nativeLibraryDir",
-                    path = nativeBin.absolutePath,
-                    exists = nativeBin.exists(),
-                    isFile = nativeBin.isFile,
-                    canExecute = nativeBin.canExecute()
+            nativeCandidates.forEach { libName ->
+                val nativeBin = File(nativeLibraryDir, libName)
+                probes.add(
+                    CandidateProbe(
+                        source = "nativeLibraryDir",
+                        path = nativeBin.absolutePath,
+                        exists = nativeBin.exists(),
+                        isFile = nativeBin.isFile,
+                        canExecute = nativeBin.canExecute()
+                    )
                 )
-            )
+            }
         }
 
         return probes
@@ -110,7 +131,6 @@ class LocalCppBackend(
             if (file.delete()) deleted++
         }
 
-        // Limpia subdirectorios vacíos
         root.walkTopDown()
             .filter { it.isDirectory && it != root }
             .toList()
