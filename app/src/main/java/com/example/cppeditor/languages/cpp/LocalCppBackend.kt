@@ -86,6 +86,32 @@ class LocalCppBackend(
         return null
     }
 
+    private fun ensureLldWrapper(onLog: (String) -> Unit): File? {
+        val existingBin = File(appFilesDir, "toolchains/llvm/bin/ld.lld")
+        if (existingBin.canExecute()) return existingBin
+
+        if (nativeLibraryDir.isNullOrBlank()) return null
+        val lldSo = File(nativeLibraryDir, "liblld_bin.so")
+        if (!lldSo.exists()) return null
+
+        val binDir = File(appFilesDir, "toolchains/llvm/bin").apply { mkdirs() }
+        val wrapper = File(binDir, "ld.lld")
+        val script = """
+            #!/system/bin/sh
+            exec "${lldSo.absolutePath}" "$@"
+        """.trimIndent() + "\n"
+
+        return runCatching {
+            wrapper.writeText(script)
+            wrapper.setReadable(true, true)
+            wrapper.setExecutable(true, true)
+            if (wrapper.canExecute()) wrapper else null
+        }.getOrElse { err ->
+            postLog(onLog, "[WARN] No se pudo crear wrapper ld.lld: ${err.message}\n")
+            null
+        }
+    }
+
     fun inspectToolchain(languageId: String = "cpp"): List<CandidateProbe> {
         val binName = if (languageId == "c") "clang" else "clang++"
         val nativeCandidates = if (languageId == "c") {
@@ -319,17 +345,11 @@ class LocalCppBackend(
             }
         }
 
-        if (isLinking && !nativeLibraryDir.isNullOrBlank()) {
-            val lldBin = File(appFilesDir, "toolchains/llvm/bin/ld.lld")
-            val lldSo = File(nativeLibraryDir, "liblld_bin.so")
-            if (lldBin.canExecute()) {
-                flags.add("-B${lldBin.parentFile.absolutePath}")
+        if (isLinking) {
+            val lldWrapper = ensureLldWrapper(onLog)
+            if (lldWrapper != null) {
+                flags.add("-B${lldWrapper.parentFile.absolutePath}")
                 flags.add("-fuse-ld=lld")
-            } else if (lldSo.exists()) {
-                postLog(
-                    onLog,
-                    "[INFO] Omitiendo -fuse-ld=lld (solo existe ${lldSo.name} en nativeLibraryDir)\n"
-                )
             }
         }
 
