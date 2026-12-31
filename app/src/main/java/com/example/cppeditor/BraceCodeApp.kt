@@ -1,6 +1,7 @@
 package com.example.cppeditor
 
 import android.app.Application
+import android.content.Context
 import com.example.cppeditor.language.ExecutionBackend
 import com.example.cppeditor.language.LanguagePluginEntry
 import com.example.cppeditor.language.LanguageRegistry
@@ -27,6 +28,7 @@ class BraceCodeApp : Application() {
             backends = listOf(
                 LocalCppBackend(
                     appFilesDir = filesDir,
+                    nativeLibraryDir = applicationInfo.nativeLibraryDir,
                     toolchainResolver = { resolveLocalCppToolchainDir() }
                 )
             ),
@@ -59,7 +61,28 @@ class BraceCodeApp : Application() {
     }
 
     private fun resolveLocalCppToolchainDir(): File? {
-        val candidate = File(filesDir, "toolchains/llvm")
-        return candidate.takeIf { it.exists() && it.isDirectory }
+        val prefs = getSharedPreferences("cpp_editor_prefs", Context.MODE_PRIVATE)
+        val overridePath = prefs.getString("toolchain_llvm_dir_override", null)
+        if (!overridePath.isNullOrBlank()) {
+            val overrideDir = File(overridePath)
+            if (overrideDir.exists() && overrideDir.isDirectory) {
+                return overrideDir
+            }
+        }
+
+        val installedDir = File(filesDir, "toolchains/llvm")
+        if (installedDir.exists() && installedDir.isDirectory) {
+            return installedDir
+        }
+
+        val nativeLibDir = applicationInfo.nativeLibraryDir
+        if (!nativeLibDir.isNullOrBlank()) {
+            val nativeToolchainDir = File(nativeLibDir, "llvm")
+            if (nativeToolchainDir.exists() && nativeToolchainDir.isDirectory) {
+                return nativeToolchainDir
+            }
+        }
+
+        return null
     }
 }
