@@ -86,32 +86,6 @@ class LocalCppBackend(
         return null
     }
 
-    private fun ensureLldWrapper(onLog: (String) -> Unit): File? {
-        val existingBin = File(appFilesDir, "toolchains/llvm/bin/ld.lld")
-        if (existingBin.canExecute()) return existingBin
-
-        if (nativeLibraryDir.isNullOrBlank()) return null
-        val lldSo = File(nativeLibraryDir, "liblld_bin.so")
-        if (!lldSo.exists()) return null
-
-        val binDir = File(appFilesDir, "toolchains/llvm/bin").apply { mkdirs() }
-        val wrapper = File(binDir, "ld.lld")
-        val script = """
-            #!/system/bin/sh
-            exec "${lldSo.absolutePath}" "$@"
-        """.trimIndent() + "\n"
-
-        return runCatching {
-            wrapper.writeText(script)
-            wrapper.setReadable(true, true)
-            wrapper.setExecutable(true, true)
-            if (wrapper.canExecute()) wrapper else null
-        }.getOrElse { err ->
-            postLog(onLog, "[WARN] No se pudo crear wrapper ld.lld: ${err.message}\n")
-            null
-        }
-    }
-
     fun inspectToolchain(languageId: String = "cpp"): List<CandidateProbe> {
         val binName = if (languageId == "c") "clang" else "clang++"
         val nativeCandidates = if (languageId == "c") {
@@ -317,7 +291,6 @@ class LocalCppBackend(
     private fun buildSysrootFlags(
         sysroot: File?,
         languageId: String,
-        isLinking: Boolean,
         onLog: (String) -> Unit
     ): List<String> {
         if (sysroot == null || !sysroot.exists() || !sysroot.isDirectory) return emptyList()
@@ -342,14 +315,6 @@ class LocalCppBackend(
                 flags.add("-stdlib=libc++")
                 flags.add("-isystem")
                 flags.add(cxxInclude.absolutePath)
-            }
-        }
-
-        if (isLinking) {
-            val lldWrapper = ensureLldWrapper(onLog)
-            if (lldWrapper != null) {
-                flags.add("-B${lldWrapper.parentFile.absolutePath}")
-                flags.add("-fuse-ld=lld")
             }
         }
 
@@ -391,7 +356,7 @@ class LocalCppBackend(
                 add(compiler.absolutePath)
                 if (request.languageId == "cpp") add("-std=c++17")
                 addAll(buildTargetFlags())
-                addAll(buildSysrootFlags(sysrootDir, request.languageId, isLinking = false, onLog))
+                addAll(buildSysrootFlags(sysrootDir, request.languageId, onLog))
                 addAll(request.flags.split(" ").filter { it.isNotBlank() })
                 add("-c")
                 add(sourceFile.absolutePath)
@@ -429,13 +394,26 @@ class LocalCppBackend(
         val linkCmd = buildList {
             add(compiler.absolutePath)
             addAll(buildTargetFlags())
-            addAll(buildSysrootFlags(sysrootDir, request.languageId, isLinking = true, onLog))
+            addAll(buildSysrootFlags(sysrootDir, request.languageId, onLog))
             add(objFile.absolutePath)
             add("-o")
             add(binFile.absolutePath)
         }
         postLog(onLog, "[LD] ${binFile.name}\n")
-        val ld = runProcessSafe(linkCmd, request.workspaceDir, request.timeoutSeconds, onLog)
+        var ld = runProcessSafe(linkCmd, request.workspaceDir, request.timeoutSeconds, onLog)
+
+        val lldSo = nativeLibraryDir?.let { File(it, "liblld_bin.so") }
+        val driverCouldNotExecuteLinker = ld.exitCode != 0 &&
+            (ld.stderr.contains("doesn't exist", ignoreCase = true) ||
+                ld.stderr.contains("could not be executed", ignoreCase = true) ||
+                ld.stderr.contains("due to signal", ignoreCase = true))
+
+        if (driverCouldNotExecuteLinker && lldSo != null && lldSo.exists()) {
+            postLog(onLog, "[INFO] Reintentando enlace directo con ${lldSo.name}...\n")
+            val directLldCmd = buildDirectLldCommand(lldSo, sysrootDir, request.languageId, objFile, binFile)
+            ld = runProcessSafe(directLldCmd, request.workspaceDir, request.timeoutSeconds, onLog)
+        }
+
         stdoutBuilder.append(ld.stdout)
         stderrBuilder.append(ld.stderr)
         allDiagnostics.addAll(CompilerDiagnosticParser.parse(ld.stderr + "\n" + ld.stdout))
@@ -488,6 +466,46 @@ class LocalCppBackend(
             diagnostics = allDiagnostics,
             artifactPath = binFile.absolutePath
         )
+    }
+
+    private fun buildDirectLldCommand(
+        lldSo: File,
+        sysroot: File?,
+        languageId: String,
+        objFile: File,
+        binFile: File
+    ): List<String> {
+        val libDir = sysroot?.let { root ->
+            listOf(
+                File(root, "usr/lib/arm-linux-androideabi/24"),
+                File(root, "usr/lib/arm-linux-androideabi")
+            ).firstOrNull { it.isDirectory }
+        }
+        val crtBegin = libDir?.let { File(it, "crtbegin_dynamic.o") }?.takeIf { it.exists() }
+        val crtEnd = libDir?.let { File(it, "crtend_android.o") }?.takeIf { it.exists() }
+
+        return buildList {
+            add(lldSo.absolutePath)
+            add("ld.lld")
+            add("--hash-style=both")
+            add("--eh-frame-hdr")
+            add("-m")
+            add("armelf_linux_eabi")
+            add("-dynamic-linker")
+            add("/system/bin/linker")
+            crtBegin?.let { add(it.absolutePath) }
+            libDir?.let { add("-L${it.absolutePath}") }
+            add(objFile.absolutePath)
+            if (languageId == "cpp") {
+                add("-lc++_shared")
+            }
+            add("-lc")
+            add("-lm")
+            add("-ldl")
+            crtEnd?.let { add(it.absolutePath) }
+            add("-o")
+            add(binFile.absolutePath)
+        }
     }
 
     private data class ProcOutput(
