@@ -65,6 +65,29 @@ class LocalCppBackend(
         }
     }
 
+    private fun findClangResourceDir(sysroot: File?): File? {
+        val candidates = buildList {
+            if (sysroot != null) {
+                add(File(sysroot, "clang-resource-dir"))
+                add(File(sysroot, "lib/clang"))
+            }
+            add(File(appFilesDir, "clang-resource-dir"))
+            add(File(appFilesDir, "toolchains/llvm/lib/clang"))
+        }
+
+        for (base in candidates) {
+            if (!base.isDirectory) continue
+            // Si ya contiene include/stdarg.h directamente
+            if (File(base, "include/stdarg.h").isFile) return base
+            // Si es lib/clang/<version>/include/stdarg.h
+            val versioned = base.listFiles()
+                ?.filter { it.isDirectory && File(it, "include/stdarg.h").isFile }
+                ?.maxByOrNull { it.name }
+            if (versioned != null) return versioned
+        }
+        return null
+    }
+
     fun inspectToolchain(languageId: String = "cpp"): List<CandidateProbe> {
         val binName = if (languageId == "c") "clang" else "clang++"
         val nativeCandidates = if (languageId == "c") {
@@ -267,11 +290,24 @@ class LocalCppBackend(
     private fun buildTargetFlags(): List<String> =
         listOf("--target=${normalizedTargetTriple()}")
 
-    private fun buildSysrootFlags(sysroot: File?, languageId: String, isLinking: Boolean): List<String> {
+    private fun buildSysrootFlags(
+        sysroot: File?,
+        languageId: String,
+        isLinking: Boolean,
+        onLog: (String) -> Unit
+    ): List<String> {
         if (sysroot == null || !sysroot.exists() || !sysroot.isDirectory) return emptyList()
 
         val flags = ArrayList<String>()
         flags.add("--sysroot=${sysroot.absolutePath}")
+
+        val resourceDir = findClangResourceDir(sysroot)
+        if (resourceDir != null) {
+            flags.add("-resource-dir")
+            flags.add(resourceDir.absolutePath)
+        } else {
+            postLog(onLog, "[WARN] No se encontró resource-dir de Clang con stdarg.h\n")
+        }
 
         if (languageId == "cpp") {
             val cxxCandidates = listOf(
@@ -331,7 +367,7 @@ class LocalCppBackend(
                 add(compiler.absolutePath)
                 if (request.languageId == "cpp") add("-std=c++17")
                 addAll(buildTargetFlags())
-                addAll(buildSysrootFlags(sysrootDir, request.languageId, isLinking = false))
+                addAll(buildSysrootFlags(sysrootDir, request.languageId, isLinking = false, onLog))
                 addAll(request.flags.split(" ").filter { it.isNotBlank() })
                 add("-c")
                 add(sourceFile.absolutePath)
@@ -369,7 +405,7 @@ class LocalCppBackend(
         val linkCmd = buildList {
             add(compiler.absolutePath)
             addAll(buildTargetFlags())
-            addAll(buildSysrootFlags(sysrootDir, request.languageId, isLinking = true))
+            addAll(buildSysrootFlags(sysrootDir, request.languageId, isLinking = true, onLog))
             add(objFile.absolutePath)
             add("-o")
             add(binFile.absolutePath)
