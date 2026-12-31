@@ -20,7 +20,9 @@ import java.util.concurrent.TimeUnit
 class LocalCppBackend(
     private val appFilesDir: File,
     private val nativeLibraryDir: String? = null,
-    private val toolchainResolver: () -> File? = { null }
+    private val toolchainResolver: () -> File? = { null },
+    private val targetTriple: String = "aarch64-linux-android24",
+    private val sysrootResolver: () -> File? = { defaultSysrootDir(appFilesDir) }
 ) : ExecutionBackend {
 
     override val id: String = "local-cpp"
@@ -42,6 +44,16 @@ class LocalCppBackend(
         val isFile: Boolean,
         val canExecute: Boolean
     )
+
+    companion object {
+        fun defaultSysrootDir(appFilesDir: File): File? {
+            val candidates = listOf(
+                File(appFilesDir, "sysroot"),
+                File(appFilesDir, "toolchains/llvm/sysroot")
+            )
+            return candidates.firstOrNull { it.exists() && it.isDirectory }
+        }
+    }
 
     fun inspectToolchain(languageId: String = "cpp"): List<CandidateProbe> {
         val binName = if (languageId == "c") "clang" else "clang++"
@@ -168,7 +180,9 @@ class LocalCppBackend(
             val details = probes.joinToString("\n") { p ->
                 "  - [${p.source}] ${p.path} (exists=${p.exists}, exec=${p.canExecute})"
             }
+            val sysrootStatus = sysrootResolver()?.absolutePath ?: "no detectado"
             val msg = "[WARN] Toolchain de ${language.displayName} no encontrado en esta build.\n" +
+                "[INFO] Sysroot opcional: $sysrootStatus\n" +
                 "[INFO] Rutas comprobadas:\n$details\n"
             onBusyChanged(true)
             onLog(msg)
@@ -199,7 +213,13 @@ class LocalCppBackend(
 
         executor.execute {
             val startMs = System.currentTimeMillis()
-            val result = executePipeline(compiler, request, onLog, startMs)
+            val result = try {
+                executePipeline(compiler, request, onLog, startMs)
+            } catch (e: Exception) {
+                val msg = "[ERROR] Fallo interno en pipeline de compilación: ${e.message}\n"
+                postLog(onLog, msg)
+                BuildResult(exitCode = 1, stderr = msg, durationMs = elapsed(startMs))
+            }
             mainHandler.post {
                 onBusyChanged(false)
                 onResult(result)
@@ -211,6 +231,39 @@ class LocalCppBackend(
         val probe = inspectToolchain(languageId)
             .firstOrNull { it.exists && it.isFile && it.canExecute }
         return probe?.let { File(it.path) }
+    }
+
+    private fun buildSysrootFlags(languageId: String, isLinking: Boolean): List<String> {
+        val sysroot = sysrootResolver() ?: return emptyList()
+        if (!sysroot.exists() || !sysroot.isDirectory) return emptyList()
+
+        val flags = ArrayList<String>()
+        flags.add("--target=$targetTriple")
+        flags.add("--sysroot=${sysroot.absolutePath}")
+
+        val usrInclude = File(sysroot, "usr/include")
+        if (usrInclude.exists()) {
+            flags.add("-isystem")
+            flags.add(usrInclude.absolutePath)
+        }
+
+        if (languageId == "cpp") {
+            val cxxInclude = File(sysroot, "include/c++/v1")
+            if (cxxInclude.exists()) {
+                flags.add("-isystem")
+                flags.add(cxxInclude.absolutePath)
+            }
+        }
+
+        if (isLinking) {
+            val hasLldInNative = !nativeLibraryDir.isNullOrBlank() &&
+                File(nativeLibraryDir, "liblld_bin.so").exists()
+            if (hasLldInNative) {
+                flags.add("-fuse-ld=lld")
+            }
+        }
+
+        return flags
     }
 
     private fun executePipeline(
@@ -225,7 +278,11 @@ class LocalCppBackend(
         val safeName = request.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val sourceFile = File(cacheDir, safeName).apply { writeText(request.sourceContent) }
 
-        val contentHash = sha256("${request.languageId}|${request.flags}|${request.sourceContent}")
+        val sysrootDir = sysrootResolver()
+        val sysrootKey = sysrootDir?.absolutePath ?: "none"
+        val contentHash = sha256(
+            "${request.languageId}|$targetTriple|$sysrootKey|${request.flags}|${request.sourceContent}"
+        )
         val objFile = File(cacheDir, "$contentHash.o")
         val binFile = File(cacheDir, "$contentHash.bin")
 
@@ -233,11 +290,16 @@ class LocalCppBackend(
         val stdoutBuilder = StringBuilder()
         val stderrBuilder = StringBuilder()
 
+        if (sysrootDir != null) {
+            postLog(onLog, "[INFO] Usando sysroot: ${sysrootDir.absolutePath}\n")
+        }
+
         if (!objFile.exists() || objFile.length() == 0L) {
             objFile.delete()
             val compileCmd = buildList {
                 add(compiler.absolutePath)
                 if (request.languageId == "cpp") add("-std=c++17")
+                addAll(buildSysrootFlags(request.languageId, isLinking = false))
                 addAll(request.flags.split(" ").filter { it.isNotBlank() })
                 add("-c")
                 add(sourceFile.absolutePath)
@@ -245,7 +307,7 @@ class LocalCppBackend(
                 add(objFile.absolutePath)
             }
             postLog(onLog, "[CC] ${request.fileName} (${request.flags})\n")
-            val cc = runProcess(compileCmd, request.workspaceDir, request.timeoutSeconds)
+            val cc = runProcessSafe(compileCmd, request.workspaceDir, request.timeoutSeconds, onLog)
             stdoutBuilder.append(cc.stdout)
             stderrBuilder.append(cc.stderr)
             allDiagnostics.addAll(CompilerDiagnosticParser.parse(cc.stderr + "\n" + cc.stdout))
@@ -272,14 +334,15 @@ class LocalCppBackend(
             postLog(onLog, "[INFO] Caché de objeto reutilizada: ${objFile.name}\n")
         }
 
-        val linkCmd = listOf(
-            compiler.absolutePath,
-            objFile.absolutePath,
-            "-o",
-            binFile.absolutePath
-        )
+        val linkCmd = buildList {
+            add(compiler.absolutePath)
+            addAll(buildSysrootFlags(request.languageId, isLinking = true))
+            add(objFile.absolutePath)
+            add("-o")
+            add(binFile.absolutePath)
+        }
         postLog(onLog, "[LD] ${binFile.name}\n")
-        val ld = runProcess(linkCmd, request.workspaceDir, request.timeoutSeconds)
+        val ld = runProcessSafe(linkCmd, request.workspaceDir, request.timeoutSeconds, onLog)
         stdoutBuilder.append(ld.stdout)
         stderrBuilder.append(ld.stderr)
         allDiagnostics.addAll(CompilerDiagnosticParser.parse(ld.stderr + "\n" + ld.stdout))
@@ -302,8 +365,12 @@ class LocalCppBackend(
             )
         }
 
+        if (!binFile.canExecute()) {
+            binFile.setExecutable(true, true)
+        }
+
         postLog(onLog, "$ ./${binFile.name}\n")
-        val run = runProcess(listOf(binFile.absolutePath), request.workspaceDir, request.timeoutSeconds)
+        val run = runProcessSafe(listOf(binFile.absolutePath), request.workspaceDir, request.timeoutSeconds, onLog)
         stdoutBuilder.append(run.stdout)
         stderrBuilder.append(run.stderr)
 
@@ -336,6 +403,21 @@ class LocalCppBackend(
         val stderr: String,
         val timedOut: Boolean
     )
+
+    private fun runProcessSafe(
+        cmd: List<String>,
+        workDir: File,
+        timeoutSeconds: Long,
+        onLog: (String) -> Unit
+    ): ProcOutput {
+        return try {
+            runProcess(cmd, workDir, timeoutSeconds)
+        } catch (e: Exception) {
+            val errMsg = "[ERROR] No se pudo lanzar ${cmd.firstOrNull().orEmpty()}: ${e.message}\n"
+            postLog(onLog, errMsg)
+            ProcOutput(exitCode = 126, stdout = "", stderr = errMsg, timedOut = false)
+        }
+    }
 
     private fun runProcess(cmd: List<String>, workDir: File, timeoutSeconds: Long): ProcOutput {
         val process = ProcessBuilder(cmd)
