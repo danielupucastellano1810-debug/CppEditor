@@ -274,10 +274,8 @@ class MainActivity : AppCompatActivity() {
         outState.putString(STATE_CONSOLE_TEXT, findViewById<TextView>(R.id.tvConsoleOutput).text?.toString().orEmpty())
     }
 
-    private fun findLocalCppBackend(): LocalCppBackend? {
-        val backend = (application as BraceCodeApp).executionBackend
-        return backend as? LocalCppBackend
-    }
+    private fun findLocalCppBackend(): LocalCppBackend =
+        (application as BraceCodeApp).localCppBackend
 
     private fun reloadLanguagesAfterPluginChange() {
         tabManager.refreshLanguagesFromRegistry()
@@ -531,8 +529,8 @@ class MainActivity : AppCompatActivity() {
                             val localCpp = findLocalCppBackend()
                             ToolchainDebugDialog.show(
                                 context = this,
-                                cacheSizeProvider = { localCpp?.cacheSizeBytes() ?: 0L },
-                                onClearCache = { localCpp?.clearBuildCache() ?: 0 },
+                                cacheSizeProvider = { localCpp.cacheSizeBytes() },
+                                onClearCache = { localCpp.clearBuildCache() },
                                 onChanged = {
                                     reloadLanguagesAfterPluginChange()
                                     refreshEditorHighlightingAndDiagnostics()
