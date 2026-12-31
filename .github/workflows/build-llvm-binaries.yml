@@ -53,7 +53,15 @@ jobs:
       - name: Build native host TableGen tools
         run: |
           set -euo pipefail
+          EXTRA_CMAKE=()
+          if command -v clang >/dev/null 2>&1 && command -v clang++ >/dev/null 2>&1; then
+            EXTRA_CMAKE+=(-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++)
+          else
+            EXTRA_CMAKE+=(-DCMAKE_CXX_FLAGS="-include cstdint")
+          fi
+
           cmake -S /tmp/llvm-src/llvm -B /tmp/llvm-host-build -G Ninja \
+            "${EXTRA_CMAKE[@]}" \
             -DLLVM_ENABLE_PROJECTS="clang" \
             -DCMAKE_BUILD_TYPE=Release \
             -DLLVM_INCLUDE_BENCHMARKS=OFF \
