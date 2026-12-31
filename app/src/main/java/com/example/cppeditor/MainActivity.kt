@@ -1,5 +1,6 @@
 package com.example.cppeditor
 
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -35,12 +36,14 @@ import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.cppeditor.QuickBarAdapter.QuickAction
+import com.example.cppeditor.debug.ToolchainDebugDialog
 import com.example.cppeditor.language.BuildDiagnostic
 import com.example.cppeditor.language.DiagnosticSpan
 import com.example.cppeditor.language.LanguageRegistry
 import com.example.cppeditor.language.LanguageSupport
 import com.example.cppeditor.language.PlainTextLanguage
 import com.example.cppeditor.language.PluginsDialog
+import com.example.cppeditor.languages.cpp.LocalCppBackend
 import java.io.File
 import java.util.Locale
 
@@ -269,6 +272,11 @@ class MainActivity : AppCompatActivity() {
         outState.putString(STATE_TREE_URI, currentTreeUri?.toString())
         outState.putString(STATE_ROOT_DIR, currentRootDir?.absolutePath)
         outState.putString(STATE_CONSOLE_TEXT, findViewById<TextView>(R.id.tvConsoleOutput).text?.toString().orEmpty())
+    }
+
+    private fun findLocalCppBackend(): LocalCppBackend? {
+        val backend = (application as BraceCodeApp).executionBackend
+        return backend as? LocalCppBackend
     }
 
     private fun reloadLanguagesAfterPluginChange() {
@@ -511,9 +519,30 @@ class MainActivity : AppCompatActivity() {
             }
         }
         btnExplorerSettings.setOnLongClickListener {
-            PluginsDialog.show(this) {
-                reloadLanguagesAfterPluginChange()
-            }
+            val options = arrayOf("Plugins de lenguaje", "Toolchain C/C++ (Prueba)")
+            AlertDialog.Builder(this)
+                .setTitle("Ajustes del explorador")
+                .setItems(options) { _, which ->
+                    when (which) {
+                        0 -> PluginsDialog.show(this) {
+                            reloadLanguagesAfterPluginChange()
+                        }
+                        1 -> {
+                            val localCpp = findLocalCppBackend()
+                            ToolchainDebugDialog.show(
+                                context = this,
+                                cacheSizeProvider = { localCpp?.cacheSizeBytes() ?: 0L },
+                                onClearCache = { localCpp?.clearBuildCache() ?: 0 },
+                                onChanged = {
+                                    reloadLanguagesAfterPluginChange()
+                                    refreshEditorHighlightingAndDiagnostics()
+                                    updateStatusBar()
+                                }
+                            )
+                        }
+                    }
+                }
+                .show()
             true
         }
         btnCloseFolder.setOnClickListener {
