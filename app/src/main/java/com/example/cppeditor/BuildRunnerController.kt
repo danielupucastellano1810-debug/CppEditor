@@ -104,6 +104,28 @@ class BuildRunnerController(
                     "${lang.displayName} está activo, pero falta el toolchain local en esta build",
                     Toast.LENGTH_LONG
                 ).show()
+
+                val workDir = activeTab?.localFile?.parentFile?.absolutePath
+                    ?: currentRootDir?.absolutePath
+                    ?: File(filesDir, "workspace").absolutePath
+
+                tvConsoleOutput.text = ""
+                updateConsoleTitle(workDir = workDir)
+                onOpenConsoleDrawer()
+
+                backend.compileAndRun(
+                    language = lang,
+                    activeTab = activeTab,
+                    currentTreeUri = currentTreeUri,
+                    currentRootDir = currentRootDir,
+                    profileFlags = currentProfile.flags,
+                    onLog = ::appendConsole,
+                    onBusyChanged = { busy ->
+                        isCompiling = busy
+                        btnCompile.alpha = if (busy) 0.55f else 1f
+                    },
+                    onResult = { _ -> }
+                )
                 return
             }
             BackendAvailability.UNSUPPORTED_LANGUAGE -> {
