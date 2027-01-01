@@ -416,6 +416,18 @@ class LocalCppBackend(
             postLog(onLog, "[INFO] Reintentando enlace directo con ${lldSo.name}...\n")
             val directLldCmd = buildDirectLldCommand(lldSo, sysrootDir, request.languageId, objFile, binFile)
             ld = runProcessSafe(directLldCmd, request.workspaceDir, request.timeoutSeconds, onLog)
+
+            if (ld.exitCode != 0 && LldBridge.isAvailable()) {
+                postLog(onLog, "[INFO] Reintentando enlace vía LldBridge (argv[0]=ld.lld)...\n")
+                val bridgeArgs = directLldCmd.drop(1).toTypedArray()
+                val rc = LldBridge.runLdLld(lldSo.absolutePath, bridgeArgs)
+                ld = ProcOutput(
+                    exitCode = rc,
+                    stdout = ld.stdout,
+                    stderr = if (rc == 0) "" else "${ld.stderr}\n[LldBridge] exit=$rc",
+                    timedOut = false
+                )
+            }
         }
 
         stdoutBuilder.append(ld.stdout)
