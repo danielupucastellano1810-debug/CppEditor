@@ -1,5 +1,7 @@
 #include <jni.h>
 #include <dlfcn.h>
+#include <unistd.h>
+#include <fcntl.h>
 #include <android/log.h>
 #include <fstream>
 #include <string>
@@ -16,6 +18,54 @@ void writeBridgeError(const std::string& dir, const std::string& msg) {
         out << msg << "\n";
     }
 }
+
+void writeBridgeArgs(const std::string& dir, const std::vector<const char*>& argv) {
+    if (dir.empty()) return;
+    std::ofstream out(dir + "/lld_argv.txt", std::ios::trunc);
+    if (!out.is_open()) return;
+    for (size_t i = 0; i + 1 < argv.size(); ++i) {
+        out << "argv[" << i << "]=" << (argv[i] ? argv[i] : "") << "\n";
+    }
+}
+
+struct StderrCapture {
+    int savedFd = -1;
+    int targetFd = -1;
+    bool active = false;
+
+    explicit StderrCapture(const std::string& filePath) {
+        if (filePath.empty()) return;
+        fflush(stderr);
+        savedFd = dup(STDERR_FILENO);
+        if (savedFd < 0) return;
+        targetFd = open(filePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (targetFd < 0) {
+            close(savedFd);
+            savedFd = -1;
+            return;
+        }
+        if (dup2(targetFd, STDERR_FILENO) >= 0) {
+            active = true;
+        } else {
+            close(targetFd);
+            close(savedFd);
+            targetFd = -1;
+            savedFd = -1;
+        }
+    }
+
+    ~StderrCapture() {
+        if (!active) return;
+        fflush(stderr);
+        if (savedFd >= 0) {
+            dup2(savedFd, STDERR_FILENO);
+            close(savedFd);
+        }
+        if (targetFd >= 0) {
+            close(targetFd);
+        }
+    }
+};
 } // namespace
 
 extern "C" JNIEXPORT jint JNICALL
@@ -90,7 +140,14 @@ Java_com_example_cppeditor_languages_cpp_LldBridge_runLdLld(
     }
     argv.push_back(nullptr);
 
-    int rc = entry(static_cast<int>(argv.size() - 1), argv.data(), false);
+    writeBridgeArgs(dirStr, argv);
+
+    int rc = 1;
+    {
+        StderrCapture capture(dirStr.empty() ? "" : dirStr + "/lld_stderr.txt");
+        rc = entry(static_cast<int>(argv.size() - 1), argv.data(), false);
+    }
+
     dlclose(handle);
     return rc;
 }
