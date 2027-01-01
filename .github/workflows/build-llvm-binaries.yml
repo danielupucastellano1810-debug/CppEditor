@@ -108,6 +108,7 @@ jobs:
             -DLLVM_BUILD_BENCHMARKS=OFF \
             -DLLVM_INCLUDE_BENCHMARKS=OFF \
             -DLLVM_ENABLE_BINDINGS=OFF \
+            -DLLVM_ENABLE_ZLIB=OFF \
             -DLLVM_ENABLE_ZSTD=OFF \
             -DCLANG_ENABLE_ARCMT=OFF \
             -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
@@ -169,6 +170,20 @@ jobs:
           TOOLCHAIN_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           LLVM_LIBS=$(find /tmp/llvm-build/lib -name 'libLLVMLD*.a' -o -name 'liblld*.a' -o -name 'libLLVM*.a' | sort -u)
 
+          # Resolver zlib estática si existe; si no, compilar una mínima para el ABI objetivo
+          ZLIB_A=$(find /tmp/llvm-build /tmp/llvm-src "$ANDROID_NDK_HOME" -name 'libz.a' 2>/dev/null | head -n 1 || true)
+          if [ -z "$ZLIB_A" ]; then
+            ZLIB_SRC=$(find /tmp/llvm-src -path '*/zlib/*.c' -o -path '*/ZLIB/*.c' 2>/dev/null | head -n 1 | xargs -r dirname || true)
+            if [ -n "$ZLIB_SRC" ]; then
+              mkdir -p /tmp/zlib-obj
+              for c in "$ZLIB_SRC"/*.c; do
+                "$TOOLCHAIN_BIN/clang" --target="$NDK_TARGET" -fPIC -O2 -c "$c" -o "/tmp/zlib-obj/$(basename "$c").o"
+              done
+              "$TOOLCHAIN_BIN/llvm-ar" rcs /tmp/libz_android.a /tmp/zlib-obj/*.o
+              ZLIB_A="/tmp/libz_android.a"
+            fi
+          fi
+
           "$TOOLCHAIN_BIN/clang++" \
             --target="$NDK_TARGET" \
             -shared \
@@ -183,7 +198,8 @@ jobs:
             /tmp/llvm-build/lib/liblldELF.a \
             /tmp/llvm-build/lib/liblldCommon.a \
             -Wl,--no-whole-archive \
-            -Wl,--start-group $LLVM_LIBS -Wl,--end-group \
+            -Wl,--start-group $LLVM_LIBS ${ZLIB_A:+$ZLIB_A} -Wl,--end-group \
+            ${ZLIB_A:+-Wl,--no-as-needed} \
             -Wl,--version-script=/tmp/lld_version.map \
             -Wl,-soname,libld_lld.so \
             -llog \
@@ -195,6 +211,10 @@ jobs:
           ABI="${{ inputs.abi }}"
           TOOLCHAIN_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           "$TOOLCHAIN_BIN/llvm-nm" -D --defined-only "out/jniLibs/${ABI}/libld_lld.so" | grep -E "lldMain"
+          if "$TOOLCHAIN_BIN/llvm-nm" -u "out/jniLibs/${ABI}/libld_lld.so" | grep -q "adler32_combine"; then
+            echo "ERROR: adler32_combine sigue sin resolver en libld_lld.so"
+            exit 1
+          fi
 
       - name: Upload jniLibs artifact
         uses: actions/upload-artifact@v4
