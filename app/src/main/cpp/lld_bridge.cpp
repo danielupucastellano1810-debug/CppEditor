@@ -1,8 +1,8 @@
 #include <jni.h>
 #include <dlfcn.h>
 #include <android/log.h>
-#include <vector>
 #include <string>
+#include <vector>
 
 #define LOG_TAG "LldBridge"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -14,12 +14,18 @@ Java_com_example_cppeditor_languages_cpp_LldBridge_runLdLld(
     jstring libPath,
     jobjectArray args
 ) {
-    if (!libPath || !args) return 127;
+    if (!libPath || !args) {
+        return 127;
+    }
 
     const char* path = env->GetStringUTFChars(libPath, nullptr);
+    if (!path) {
+        return 127;
+    }
+
     void* handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!handle) {
-        LOGE("dlopen(%s) falló: %s", path ? path : "", dlerror());
+        LOGE("dlopen(%s) failed: %s", path, dlerror());
         env->ReleaseStringUTFChars(libPath, path);
         return 127;
     }
@@ -28,7 +34,7 @@ Java_com_example_cppeditor_languages_cpp_LldBridge_runLdLld(
     using LldEntryFn = int (*)(int, const char* const*, bool);
     auto entry = reinterpret_cast<LldEntryFn>(dlsym(handle, "lldMain"));
     if (!entry) {
-        LOGE("dlsym(lldMain) falló: %s", dlerror());
+        LOGE("dlsym(lldMain) failed: %s", dlerror());
         dlclose(handle);
         return 127;
     }
@@ -46,9 +52,13 @@ Java_com_example_cppeditor_languages_cpp_LldBridge_runLdLld(
         auto jstr = static_cast<jstring>(env->GetObjectArrayElement(args, i));
         const char* chars = jstr ? env->GetStringUTFChars(jstr, nullptr) : nullptr;
         storage.emplace_back(chars ? chars : "");
-        if (jstr && chars) env->ReleaseStringUTFChars(jstr, chars);
+        if (jstr && chars) {
+            env->ReleaseStringUTFChars(jstr, chars);
+        }
         argv.push_back(storage.back().c_str());
-        if (jstr) env->DeleteLocalRef(jstr);
+        if (jstr) {
+            env->DeleteLocalRef(jstr);
+        }
     }
     argv.push_back(nullptr);
 
