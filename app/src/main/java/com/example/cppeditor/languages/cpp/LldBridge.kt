@@ -8,5 +8,5 @@ object LldBridge {
 
     fun isAvailable(): Boolean = loaded
 
-    external fun runLdLld(libPath: String, args: Array<String>): Int
+    external fun runLdLld(libPath: String, args: Array<String>, logDir: String): Int
 }
