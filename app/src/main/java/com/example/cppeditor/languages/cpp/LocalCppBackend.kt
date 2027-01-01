@@ -420,11 +420,26 @@ class LocalCppBackend(
             if (ld.exitCode != 0 && LldBridge.isAvailable()) {
                 postLog(onLog, "[INFO] Reintentando enlace vía LldBridge (argv[0]=ld.lld)...\n")
                 val bridgeArgs = directLldCmd.drop(1).toTypedArray()
-                val rc = LldBridge.runLdLld(lldSo.absolutePath, bridgeArgs)
+                val errFile = File(appFilesDir, "lld_bridge_error.txt")
+                if (errFile.exists()) errFile.delete()
+
+                val rc = LldBridge.runLdLld(lldSo.absolutePath, bridgeArgs, appFilesDir.absolutePath)
+                val bridgeErr = if (rc != 0 && errFile.exists()) {
+                    errFile.readText().trim().takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
+                val detail = buildString {
+                    if (ld.stderr.isNotBlank()) append(ld.stderr.trim()).append('\n')
+                    if (rc != 0) {
+                        append("[LldBridge] exit=$rc")
+                        if (bridgeErr != null) append(" ($bridgeErr)")
+                    }
+                }
                 ld = ProcOutput(
                     exitCode = rc,
                     stdout = ld.stdout,
-                    stderr = if (rc == 0) "" else "${ld.stderr}\n[LldBridge] exit=$rc",
+                    stderr = detail,
                     timedOut = false
                 )
             }
