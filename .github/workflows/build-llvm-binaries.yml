@@ -83,9 +83,11 @@ jobs:
           if [ "$ABI" = "armeabi-v7a" ]; then
             LLVM_ARCH="ARM"
             NDK_TARGET="armv7a-linux-androideabi24"
+            NDK_TRIPLET="arm-linux-androideabi"
           else
             LLVM_ARCH="AArch64"
             NDK_TARGET="aarch64-linux-android24"
+            NDK_TRIPLET="aarch64-linux-android"
           fi
 
           cmake -S /tmp/llvm-src/llvm -B /tmp/llvm-build -G Ninja \
@@ -170,8 +172,20 @@ jobs:
           TOOLCHAIN_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           LLVM_LIBS=$(find /tmp/llvm-build/lib -name 'libLLVMLD*.a' -o -name 'liblld*.a' -o -name 'libLLVM*.a' | sort -u)
 
-          # Resolver zlib estática si existe; si no, compilar una mínima para el ABI objetivo
-          ZLIB_A=$(find /tmp/llvm-build /tmp/llvm-src "$ANDROID_NDK_HOME" -name 'libz.a' 2>/dev/null | head -n 1 || true)
+          # Resolver zlib estática estrictamente para el ABI/tripleta objetivo
+          SYSROOT_LIB="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/${NDK_TRIPLET}"
+          ZLIB_A=""
+          for candidate in \
+            "${SYSROOT_LIB}/24/libz.a" \
+            "${SYSROOT_LIB}/libz.a" \
+            $(find /tmp/llvm-build -path "*${ABI}*libz.a" -o -path "*${NDK_TRIPLET}*libz.a" 2>/dev/null | head -n 1 || true)
+          do
+            if [ -f "$candidate" ]; then
+              ZLIB_A="$candidate"
+              break
+            fi
+          done
+
           if [ -z "$ZLIB_A" ]; then
             ZLIB_SRC=$(find /tmp/llvm-src -path '*/zlib/*.c' -o -path '*/ZLIB/*.c' 2>/dev/null | head -n 1 | xargs -r dirname || true)
             if [ -n "$ZLIB_SRC" ]; then
@@ -199,7 +213,6 @@ jobs:
             /tmp/llvm-build/lib/liblldCommon.a \
             -Wl,--no-whole-archive \
             -Wl,--start-group $LLVM_LIBS ${ZLIB_A:+$ZLIB_A} -Wl,--end-group \
-            ${ZLIB_A:+-Wl,--no-as-needed} \
             -Wl,--version-script=/tmp/lld_version.map \
             -Wl,-soname,libld_lld.so \
             -llog \
