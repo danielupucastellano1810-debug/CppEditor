@@ -1,31 +1,56 @@
 #include <jni.h>
 #include <dlfcn.h>
 #include <android/log.h>
+#include <fstream>
 #include <string>
 #include <vector>
 
 #define LOG_TAG "LldBridge"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
+namespace {
+void writeBridgeError(const std::string& dir, const std::string& msg) {
+    if (dir.empty()) return;
+    std::ofstream out(dir + "/lld_bridge_error.txt", std::ios::trunc);
+    if (out.is_open()) {
+        out << msg << "\n";
+    }
+}
+} // namespace
+
 extern "C" JNIEXPORT jint JNICALL
 Java_com_example_cppeditor_languages_cpp_LldBridge_runLdLld(
     JNIEnv* env,
     jobject /* thiz */,
     jstring libPath,
-    jobjectArray args
+    jobjectArray args,
+    jstring logDir
 ) {
     if (!libPath || !args) {
         return 127;
     }
 
+    std::string dirStr;
+    if (logDir) {
+        const char* dirChars = env->GetStringUTFChars(logDir, nullptr);
+        if (dirChars) {
+            dirStr = dirChars;
+            env->ReleaseStringUTFChars(logDir, dirChars);
+        }
+    }
+
     const char* path = env->GetStringUTFChars(libPath, nullptr);
     if (!path) {
+        writeBridgeError(dirStr, "GetStringUTFChars(libPath) failed");
         return 127;
     }
 
     void* handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!handle) {
-        LOGE("dlopen(%s) failed: %s", path, dlerror());
+        const char* err = dlerror();
+        std::string msg = std::string("dlopen(") + path + ") failed: " + (err ? err : "unknown");
+        LOGE("%s", msg.c_str());
+        writeBridgeError(dirStr, msg);
         env->ReleaseStringUTFChars(libPath, path);
         return 127;
     }
@@ -34,7 +59,10 @@ Java_com_example_cppeditor_languages_cpp_LldBridge_runLdLld(
     using LldEntryFn = int (*)(int, const char* const*, bool);
     auto entry = reinterpret_cast<LldEntryFn>(dlsym(handle, "lldMain"));
     if (!entry) {
-        LOGE("dlsym(lldMain) failed: %s", dlerror());
+        const char* err = dlerror();
+        std::string msg = std::string("dlsym(lldMain) failed: ") + (err ? err : "unknown");
+        LOGE("%s", msg.c_str());
+        writeBridgeError(dirStr, msg);
         dlclose(handle);
         return 127;
     }
