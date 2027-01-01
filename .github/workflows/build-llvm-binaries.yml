@@ -82,8 +82,10 @@ jobs:
           ABI="${{ inputs.abi }}"
           if [ "$ABI" = "armeabi-v7a" ]; then
             LLVM_ARCH="ARM"
+            NDK_TARGET="armv7a-linux-androideabi24"
           else
             LLVM_ARCH="AArch64"
+            NDK_TARGET="aarch64-linux-android24"
           fi
 
           cmake -S /tmp/llvm-src/llvm -B /tmp/llvm-build -G Ninja \
@@ -94,7 +96,7 @@ jobs:
             -DCMAKE_ANDROID_ARCH_ABI="$ABI" \
             -DCMAKE_ANDROID_NDK="$ANDROID_NDK_HOME" \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_FLAGS="-include cstdint" \
+            -DCMAKE_CXX_FLAGS="-include cstdint -fPIC" \
             -DLLVM_NATIVE_TOOL_DIR=/tmp/llvm-host-build/bin \
             -DCLANG_TABLEGEN=/tmp/llvm-host-build/bin/clang-tblgen \
             -DLLVM_TABLEGEN=/tmp/llvm-host-build/bin/llvm-tblgen \
@@ -118,7 +120,81 @@ jobs:
           cp /tmp/llvm-build/bin/clang "$OUT_DIR/libclang_bin.so"
           cp /tmp/llvm-build/bin/clang "$OUT_DIR/libclangpp_bin.so"
           cp /tmp/llvm-build/bin/lld "$OUT_DIR/liblld_bin.so"
-          cp /tmp/llvm-build/bin/lld "$OUT_DIR/libld_lld.so"
+
+          # Construir librería compartida real libld_lld.so exportando lldMain
+          cat > /tmp/lld_entry.cpp <<'EOF'
+          #include <cstdint>
+          #include <string_view>
+          #include <vector>
+          #include "llvm/ADT/ArrayRef.h"
+          #include "llvm/Support/raw_ostream.h"
+          #include "lld/Common/Driver.h"
+
+          namespace lld {
+          namespace elf {
+          bool link(llvm::ArrayRef<const char*> args, llvm::raw_ostream& stdoutOS, llvm::raw_ostream& stderrOS, bool exitEarly, bool disableLock);
+          }
+          } // namespace lld
+
+          extern "C" __attribute__((visibility("default")))
+          int lldMain(int argc, const char* const* argv, bool disableLock) {
+              if (argc <= 0 || !argv) {
+                  return 1;
+              }
+              std::string_view driver(argv[0] ? argv[0] : "");
+              std::vector<const char*> args(argv, argv + argc);
+              llvm::ArrayRef<const char*> ref(args);
+
+              if (driver.find("ld.lld") != std::string_view::npos ||
+                  driver.find("lld-link") == std::string_view::npos) {
+                  bool ok = lld::elf::link(ref, llvm::outs(), llvm::errs(), false, disableLock);
+                  return ok ? 0 : 1;
+              }
+              lld::Result s = lld::lldMain(ref, llvm::outs(), llvm::errs(), {
+                  {lld::Gnu, &lld::elf::link},
+              });
+              return s.retCode;
+          }
+          EOF
+
+          cat > /tmp/lld_version.map <<'EOF'
+          {
+            global:
+              lldMain;
+            local:
+              *;
+          };
+          EOF
+
+          TOOLCHAIN_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LLVM_LIBS=$(find /tmp/llvm-build/lib -name 'libLLVMLD*.a' -o -name 'liblld*.a' -o -name 'libLLVM*.a' | sort -u)
+
+          "$TOOLCHAIN_BIN/clang++" \
+            --target="$NDK_TARGET" \
+            -shared \
+            -fPIC \
+            -O2 \
+            -I/tmp/llvm-src/llvm/include \
+            -I/tmp/llvm-src/lld/include \
+            -I/tmp/llvm-build/include \
+            -I/tmp/llvm-build/tools/lld/include \
+            /tmp/lld_entry.cpp \
+            -Wl,--whole-archive \
+            /tmp/llvm-build/lib/liblldELF.a \
+            /tmp/llvm-build/lib/liblldCommon.a \
+            -Wl,--no-whole-archive \
+            -Wl,--start-group $LLVM_LIBS -Wl,--end-group \
+            -Wl,--version-script=/tmp/lld_version.map \
+            -Wl,-soname,libld_lld.so \
+            -llog \
+            -o "$OUT_DIR/libld_lld.so"
+
+      - name: Verify exported symbols in libld_lld.so
+        run: |
+          set -euo pipefail
+          ABI="${{ inputs.abi }}"
+          TOOLCHAIN_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$TOOLCHAIN_BIN/llvm-nm" -D --defined-only "out/jniLibs/${ABI}/libld_lld.so" | grep -E "lldMain"
 
       - name: Upload jniLibs artifact
         uses: actions/upload-artifact@v4
