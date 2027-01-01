@@ -418,10 +418,14 @@ class LocalCppBackend(
             ld = runProcessSafe(directLldCmd, request.workspaceDir, request.timeoutSeconds, onLog)
 
             if (ld.exitCode != 0 && LldBridge.isAvailable()) {
-                postLog(onLog, "[INFO] Reintentando enlace vía LldBridge (argv[0]=ld.lld)...\n")
                 val bridgeArgs = directLldCmd.drop(1).toTypedArray()
+                postLog(onLog, "[INFO] Reintentando enlace vía LldBridge (argv[0]=ld.lld)...\n")
+                postLog(onLog, "[LD-ARGS] ld.lld ${bridgeArgs.joinToString(" ")}\n")
+
                 val errFile = File(appFilesDir, "lld_bridge_error.txt")
+                val stderrFile = File(appFilesDir, "lld_stderr.txt")
                 if (errFile.exists()) errFile.delete()
+                if (stderrFile.exists()) stderrFile.delete()
 
                 val rc = LldBridge.runLdLld(lldSo.absolutePath, bridgeArgs, appFilesDir.absolutePath)
                 val bridgeErr = if (rc != 0 && errFile.exists()) {
@@ -429,11 +433,18 @@ class LocalCppBackend(
                 } else {
                     null
                 }
+                val lldStderr = if (stderrFile.exists()) {
+                    stderrFile.readText().trim().takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
+
                 val detail = buildString {
                     if (ld.stderr.isNotBlank()) append(ld.stderr.trim()).append('\n')
                     if (rc != 0) {
                         append("[LldBridge] exit=$rc")
                         if (bridgeErr != null) append(" ($bridgeErr)")
+                        if (lldStderr != null) append("\n$lldStderr")
                     }
                 }
                 ld = ProcOutput(
@@ -506,14 +517,21 @@ class LocalCppBackend(
         objFile: File,
         binFile: File
     ): List<String> {
-        val libDir = sysroot?.let { root ->
-            listOf(
-                File(root, "usr/lib/arm-linux-androideabi/24"),
-                File(root, "usr/lib/arm-linux-androideabi")
-            ).firstOrNull { it.isDirectory }
-        }
-        val crtBegin = libDir?.let { File(it, "crtbegin_dynamic.o") }?.takeIf { it.exists() }
-        val crtEnd = libDir?.let { File(it, "crtend_android.o") }?.takeIf { it.exists() }
+        val abiRoot = sysroot?.let { File(it, "usr/lib/arm-linux-androideabi") }?.takeIf { it.isDirectory }
+        val apiDir = sysroot?.let { File(it, "usr/lib/arm-linux-androideabi/24") }?.takeIf { it.isDirectory }
+        val libDir = apiDir ?: abiRoot
+
+        val crtBegin = listOfNotNull(apiDir, abiRoot)
+            .map { File(it, "crtbegin_dynamic.o") }
+            .firstOrNull { it.exists() }
+        val crtEnd = listOfNotNull(apiDir, abiRoot)
+            .map { File(it, "crtend_android.o") }
+            .firstOrNull { it.exists() }
+
+        val hasSharedLibCpp = listOfNotNull(apiDir, abiRoot)
+            .any { File(it, "libc++_shared.so").exists() }
+        val hasStaticLibCpp = listOfNotNull(apiDir, abiRoot)
+            .any { File(it, "libc++_static.a").exists() }
 
         return buildList {
             add(lldSo.absolutePath)
@@ -524,10 +542,19 @@ class LocalCppBackend(
             add("-dynamic-linker")
             add("/system/bin/linker")
             crtBegin?.let { add(it.absolutePath) }
-            libDir?.let { add("-L${it.absolutePath}") }
+            apiDir?.let { add("-L${it.absolutePath}") }
+            if (abiRoot != null && abiRoot != apiDir) {
+                add("-L${abiRoot.absolutePath}")
+            }
             add(objFile.absolutePath)
             if (languageId == "cpp") {
-                add("-lc++_shared")
+                when {
+                    hasSharedLibCpp -> add("-lc++_shared")
+                    hasStaticLibCpp -> {
+                        add("-lc++_static")
+                        add("-lc++abi")
+                    }
+                }
             }
             add("-lc")
             add("-lm")
